@@ -12,7 +12,7 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY api/ ./
 COPY fixtures/Sampling.docx /app/fixtures/Sampling.docx
 COPY --from=ui /web/dist /app/web/dist
-ENV PATH="/app/api/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 HOME=/tmp
+ENV PATH="/app/api/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 HOME=/tmp EDUNEXUS_CONTAINER=1 UPLOAD_DIR=/private
 USER 10001
 EXPOSE 8000
-CMD ["sh","-c","alembic upgrade head && exec uvicorn main:app --host 0.0.0.0 --port 8000"]
+CMD ["sh","-c","alembic upgrade head && exec uvicorn main:app --host 0.0.0.0 --port \"${PORT:-8000}\""]

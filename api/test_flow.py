@@ -583,3 +583,31 @@ def test_mixed_course_and_unmatched_source(setup, monkeypatch):
     assert "Sampling.docx" in result["detail"]
     backend.generate.assert_not_called()
     assert i.get("/api/sampling").content == (root / "Sampling.docx").read_bytes()
+
+
+@pytest.mark.parametrize("scheme", ["postgres", "postgresql", "postgresql+psycopg"])
+def test_hosted_postgres_url(monkeypatch, scheme):
+    target = "nexus:example%40value@postgres:5432/edu_test?sslmode=require"
+    monkeypatch.setenv("DATABASE_URL", f"{scheme}://{target}")
+    assert db.database_url() == "postgresql+psycopg://" + target
+
+
+@pytest.mark.parametrize("runtime", ["container", "render", "production"])
+def test_deployed_database_required(monkeypatch, runtime):
+    monkeypatch.setenv("DATABASE_URL", " ")
+    monkeypatch.setattr(db, "PROD", runtime == "production")
+    monkeypatch.setenv("RENDER", str(runtime == "render").lower())
+    monkeypatch.setenv("EDUNEXUS_CONTAINER", "1" if runtime == "container" else "0")
+    with pytest.raises(RuntimeError, match="DATABASE_URL is required"):
+        db.database_url()
+
+
+def test_host_database_default_and_invalid_secret(monkeypatch):
+    monkeypatch.setattr(db, "PROD", False)
+    for key in ("RENDER", "EDUNEXUS_CONTAINER", "DATABASE_URL"):
+        monkeypatch.delenv(key, raising=False)
+    assert make_url(db.database_url()).port == 55482
+    monkeypatch.setenv("DATABASE_URL", "not-a-url-private")
+    with pytest.raises(RuntimeError) as err:
+        db.database_url()
+    assert "not-a-url-private" not in str(err.value)

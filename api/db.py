@@ -16,11 +16,35 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 PROD = os.getenv("APP_ENV", "development") == "production"
-URL = os.environ.get("DATABASE_URL") or (
-    "" if PROD else "postgresql+psycopg://nexus:devonly@127.0.0.1:55482/nexus"
-)
-if PROD and (not URL or ":devonly@" in URL):
-    raise RuntimeError("Set a private production database password")
+
+
+def database_url():
+    """Use the host development database only outside deployed runtimes."""
+    value = os.getenv("DATABASE_URL", "").strip()
+    deployed = (
+        PROD or os.getenv("EDUNEXUS_CONTAINER") == "1" or os.getenv("RENDER") == "true"
+    )
+    if not value:
+        if deployed:
+            raise RuntimeError(
+                "DATABASE_URL is required. Set the API service's PostgreSQL connection URL. "
+                "For Render Postgres use the Internal Database URL in the same region."
+            )
+        return "postgresql+psycopg://nexus:devonly@127.0.0.1:55482/nexus"
+    # Keep encoded credentials and provider-supplied query parameters intact.
+    scheme, sep, target = value.partition("://")
+    if (
+        not sep
+        or not target
+        or scheme not in {"postgres", "postgresql", "postgresql+psycopg"}
+    ):
+        raise RuntimeError("DATABASE_URL must be a PostgreSQL connection URL.")
+    if PROD and ":devonly@" in value:
+        raise RuntimeError("Set a private production database password")
+    return "postgresql+psycopg://" + target
+
+
+URL = database_url()
 engine = create_engine(URL, pool_pre_ping=True)
 Session = sessionmaker(engine, expire_on_commit=False)
 
