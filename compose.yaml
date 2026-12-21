@@ -1,0 +1,65 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: nexus
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-devonly}
+      POSTGRES_DB: nexus
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexus -d nexus"]
+      interval: 4s
+      timeout: 4s
+      retries: 20
+    restart: unless-stopped
+  converter:
+    build:
+      context: api
+      dockerfile: Converter.Dockerfile
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp:size=192m,mode=1777
+    mem_limit: 512m
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - spool:/jobs
+    healthcheck:
+      test: ["CMD-SHELL","test -w /jobs && command -v soffice"]
+      interval: 6s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://nexus:${POSTGRES_PASSWORD:-devonly}@postgres:5432/nexus
+      APP_ENV: ${APP_ENV:-development}
+      PROVIDER: ${PROVIDER:-demo}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.6-flash}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      UPLOAD_DIR: /private
+      DOC_JOBS: /jobs
+    ports:
+      - "127.0.0.1:${PORT:-8187}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      converter:
+        condition: service_healthy
+    volumes:
+      - private:/private
+      - spool:/jobs
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 8s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+volumes:
+  database:
+  private:
+  spool:

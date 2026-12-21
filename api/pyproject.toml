@@ -1,0 +1,25 @@
+[project]
+name = "api"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "alembic>=1.20.1",
+    "argon2-cffi>=25.1.0",
+    "defusedxml>=0.7.1",
+    "fastapi>=0.168.3",
+    "google-genai>=3.12.0",
+    "olefile>=0.47",
+    "psycopg[binary]>=3.3.10",
+    "pymupdf>=2.3",
+    "python-docx>=1.2.0",
+    "python-multipart>=0.0.37",
+    "sqlalchemy>=2.1.10",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]

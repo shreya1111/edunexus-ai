@@ -1,0 +1,15 @@
+**
+!web
+!web/src/**
+!web/package*.json
+!web/tsconfig.json
+!web/astryx-themes.js
+!web/index.html
+!web/vite.config.ts
+!api
+!api/*.py
+!api/pyproject.toml
+!api/uv.lock
+!api/alembic.ini
+!api/migrations/**
+**/__pycache__/
