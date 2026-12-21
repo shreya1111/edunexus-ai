@@ -73,9 +73,9 @@ Set the following values in a private root `.env` for Compose. Host processes re
 | GEMINI_MODEL | gemini-3.5-flash-lite | Model checked with the authenticated models.get call before generation |
 | POSTGRES_PASSWORD | devonly | Use a random URL-safe value on the first production start |
 | POSTGRES_DB | nexus | Database name for initial Compose setup. Keep unchanged on existing volumes |
-| PORT | 8187 | Local HTTP port |
-| DATABASE_URL | constructed by Compose | SQLAlchemy psycopg URL for a host process |
-| UPLOAD_DIR | /private in Compose | Private upload volume, defaults to uploads for a host process |
+| PORT | 8187 in Compose | Published host port in Compose. The standalone image listens on PORT or 8000 |
+| DATABASE_URL | constructed by Compose | Required for containers and production. Accepts postgres://, postgresql:// and postgresql+psycopg:// |
+| UPLOAD_DIR | /private in Docker | Private upload volume, defaults to uploads for a host process |
 | DOC_JOBS | /jobs in Compose | Private shared spool. Without it the host parser starts an isolated Docker container |
 | STATIC_DIR | ../web/dist | Built SPA directory relative to api |
 | API_TARGET | http://127.0.0.1:8091 | Vite development proxy destination |
@@ -173,6 +173,16 @@ npm test
 See [verification](docs/verification.md) for the clean Compose variant, design tooling, test scope and known limits.
 
 ## Deployment
+
+### Standalone Docker service on Render
+
+The root Dockerfile serves both the UI and the API. It runs Alembic before starting the HTTP server. Only Compose builds a connection string from `POSTGRES_PASSWORD`. The developer address `127.0.0.1:55482` points inside the web container when used on Render.
+
+1. Select a dedicated [Render Postgres database](https://render.com/docs/databases) in the same account and region as the web service. In the web service's Environment settings, save the complete Internal Database URL as the secret `DATABASE_URL`. Keep it out of the frontend, repository and logs.
+2. Set `APP_ENV=production`, `PROVIDER=gemini`, `GEMINI_MODEL` and the server secret `GEMINI_API_KEY`. Use the image's default start command. Redeploy and check that `/api/health` returns `{"ok":true,"demo":false}`. This checks startup and mode only. On a new database, run `python create_instructor.py` from the API directory in a trusted terminal connected to that database.
+3. Provide persistent storage writable by UID 10001 at `/private` before accepting uploads. A single web service does not include the isolated legacy DOC converter. For full DOC support use the Compose deployment below, which shares a private job spool with that worker.
+
+### Docker Compose
 
 1. Start with a fresh production database and volumes. Set APP_ENV=production, PROVIDER=gemini, the server key, a supported model and a unique URL-safe high-entropy POSTGRES_PASSWORD through a protected secret store. A changed environment variable will not rotate an existing PostgreSQL password.
 2. Build the locked images, back up data and run `docker compose up -d --build --wait`. Startup applies Alembic migrations before serving requests. Run `docker compose exec app python create_instructor.py` in a trusted terminal. Never run the demo seed on a production database.
