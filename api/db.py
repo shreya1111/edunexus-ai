@@ -139,6 +139,9 @@ class Revision(Base):
     explanation = required()
     difficulty = required()
     correct = required()
+    verification = Column(String)
+    evidence = Column(String)
+    feedback = Column(String)
     approved = Column(Boolean, nullable=False, default=False)
     __table_args__ = (UniqueConstraint("question", "version"),)
 

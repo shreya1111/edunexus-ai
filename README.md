@@ -11,7 +11,9 @@ An instructor uploads a lesson, checks AI-generated questions against exact pass
 Use Docker with Linux containers and Compose v2 or newer. The first build downloads Node, Python, PostgreSQL, LibreOffice and the locked dependencies. Run these commands from the repository root in PowerShell.
 
 ```powershell
-Copy-Item .env.example .env
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+$env:PROVIDER='demo'
+$env:GEMINI_API_KEY=''
 docker compose config --quiet
 docker compose up -d --build --wait
 docker compose exec -T app python seed.py
@@ -28,7 +30,7 @@ Copy the example only on first setup. The defaults also work without an environm
 
 The shortcuts are available only in development demo mode. Use separate browser profiles for simultaneous sessions. Public registration creates student accounts. Demo credentials are intentionally public. Never use the demo database for a public deployment.
 
-Compose applies `alembic upgrade head` before starting Uvicorn. Check the version with `docker compose exec -T app alembic current`. Use `docker compose logs --tail 80 app converter postgres` to diagnose startup. Stop with `docker compose down` to retain the named volumes. The app binds to loopback. Change PORT if the host port is busy.
+Compose applies `alembic upgrade head` before starting Uvicorn. Check the version with `docker compose exec -T app alembic current`. Use `docker compose logs --tail 80 app converter postgres` to diagnose startup. Stop with `docker compose down` to retain the named volumes. The app binds to loopback. Change PORT if the host port is busy. On Windows, check reserved ranges with `netsh interface ipv4 show excludedportrange protocol=tcp`. A port in a reserved range may fail on the host even with healthy containers.
 
 ## Architecture
 
@@ -61,15 +63,16 @@ flowchart LR
 
 ## AI workflow
 
-Set the following values in a private root `.env` for Compose. Host processes read environment variables directly. The browser receives the provider name only.
+Set the following values in a private root `.env` for Compose. Host processes read environment variables directly. The instructor can check mode and configuration via GET /api/provider. The key stays on the server. This endpoint makes no network request and reports liveVerified as false even when a key is present. A real generation and review is the end-to-end check.
 
 | Variable | Local default | Meaning |
 |---|---|---|
 | APP_ENV | development | production enables Secure cookies and disables seeding and demo mode |
 | PROVIDER | demo | demo or gemini |
 | GEMINI_API_KEY | empty | Server credential, required for live generation |
-| GEMINI_MODEL | gemini-3.6-flash | Model checked with the authenticated models.get call before generation |
+| GEMINI_MODEL | gemini-3.5-flash-lite | Model checked with the authenticated models.get call before generation |
 | POSTGRES_PASSWORD | devonly | Use a random URL-safe value on the first production start |
+| POSTGRES_DB | nexus | Database name for initial Compose setup. Keep unchanged on existing volumes |
 | PORT | 8187 | Local HTTP port |
 | DATABASE_URL | constructed by Compose | SQLAlchemy psycopg URL for a host process |
 | UPLOAD_DIR | /private in Compose | Private upload volume, defaults to uploads for a host process |
@@ -79,15 +82,33 @@ Set the following values in a private root `.env` for Compose. Host processes re
 | TEST_DATABASE_URL | local nexus_test database | Must point to a dedicated database ending in _test |
 | E2E_URL | http://127.0.0.1:8092 | Isolated browser test server |
 
-**Demo mode** has six hand-authored examples. A question is offered only where its exact evidence appears in the selected text. Difficulty is a demonstration label in this mode. Arbitrary material can return no drafts. The sample course loader is exclusively for these fixtures.
+**Demo mode** has six hand-authored examples. A question is offered only where its exact evidence appears in the selected text. Difficulty is a demonstration label in this mode. Arbitrary material can return no drafts. The sample course loader is exclusively for these fixtures. Rejected and replaced verified examples remain used in the quiz. For manual approval, the quote, answer, choices and explanation must match a fixture. The server accepts only its original stem and the editorial variants in api/demo.py. Try “How large is the Nyquist frequency as a fraction of the sampling rate?” Arbitrary edits can remain unapproved drafts.
 
-**Live mode** requires PROVIDER=gemini and a server key. Recreate the app with `docker compose up -d --force-recreate --wait app`. Use the seeded email and password manually in local development, or provision an instructor. Check [model availability](https://ai.google.dev/gemini-api/docs/models/gemini-3.6-flash) for your account. The adapter uses the locked Google Gen AI SDK and [structured output](https://ai.google.dev/gemini-api/docs/structured-output). A live failure never falls back to local examples.
+**Live mode** uses a private server credential. In a fresh PowerShell 7 terminal at the root, after local seeding, use the following commands. Sign in manually using the development accounts. The app hides the demo shortcuts in Gemini mode. Verify the model against the account, since a model listing alone does not guarantee successful inference.
 
-The instructor picks up to 12 materials, difficulty and 1–10 drafts. The server sends up to 60 chunks per material within a shared 48,000-character budget, their opaque IDs and up to 100 earlier stems from selected sources. Files, user profiles and application credentials are excluded. A heuristic skips obvious credential patterns. It cannot reliably identify private data. Submit only text you have permission to process externally.
+```powershell
+$env:PROVIDER='gemini'
+$env:GEMINI_MODEL='gemini-3.5-flash-lite'
+$env:GEMINI_API_KEY=Read-Host 'Server API key' -MaskInput
+docker compose config --quiet
+docker compose up -d --build --force-recreate --wait app
+docker compose exec -T app python -c "import auth,provider; print(auth.MODE,provider.configuration())"
+Remove-Item Env:GEMINI_API_KEY
+```
 
-Instructions and JSON evidence are separated. Tools and automatic function calls are disabled. Structural validation rejects malformed choices and unknown fields. Local checks require normalized unique stems, four distinct options, an exact quote, one verbatim answer in that quote and shared subject terms. A second model call checks the surviving questions for entailment and ambiguity. Each SDK request has a 30-second timeout and one attempt. Errors distinguish missing configuration, quota, unavailable service, malformed output and insufficient evidence.
+Use the original port and Compose project if customized. Keep credentials out of browser variables and source control. Never share unredacted Compose configuration. To return to offline mode use the demo commands above. Consult Google's [model lookup](https://ai.google.dev/api/models), [deprecations](https://ai.google.dev/gemini-api/docs/deprecations) and [structured output](https://ai.google.dev/gemini-api/docs/structured-output) references. No live error switches providers. See [live verification](docs/verification.md#live-verification) for the opt-in test. To run just the PDF and legacy Word cases, use `node live.mjs Routing.pdf NormalForms.doc` from web after starting the isolated live API.
+
+The instructor picks 1 to 12 materials, difficulty and 1–10 drafts. The server sends up to 240 passages across all materials within a shared 48,000-character budget, their opaque IDs and up to 100 earlier stems from selected sources. It takes turns across documents, giving priority to the beginning, end and midpoint, then subdivides remaining ranges. Large passages may be clipped to preserve room for each region. The preview shows selected, skipped, sensitive and partial counts. Original chunk IDs and locations remain intact. Files, user profiles and application credentials are excluded. A heuristic skips obvious credential patterns. It cannot reliably identify private data. Submit only text you have permission to process externally.
+
+Instructions and JSON evidence are separated. Tools and automatic function calls are disabled. Structural validation rejects malformed choices and unknown fields. Local checks require normalized unique stems, four distinct options, an exact quote, one verbatim answer in that quote and shared subject terms. A conservative local check also rejects new numerical values, common units and multipliers absent from the quote. A second model call checks the surviving questions for entailment and ambiguity. Saved live edits use that same semantic reviewer on the candidate and quote. Each SDK request has a 45-second timeout with SDK retries disabled. If a structured generation or review call returns HTTP 503, the server waits five seconds and retries only that call once. A failed reviewer never releases unchecked questions. The studio offers one explicit retry for transient generation errors. Errors distinguish missing configuration, quota, unavailable service, malformed output and insufficient evidence.
 
 These checks can miss subtle errors, indirect prompt injection or misleading wording. They also reject some valid paraphrases. Instructors must compare the exact passage, key and explanation before approval. Edits and regeneration create a new unapproved revision. Publication rechecks revision identity and evidence. The same model reviewing its own output is not independent proof.
+
+Migration `2e001` adds review status, feedback and a fingerprint covering revision ID, fields and source passage. Apply `uv run alembic upgrade head` from api or rebuild Compose after a backup. Legacy drafts and revisions checked under another mode require a fresh save, verification and approval. Published snapshots remain unchanged. Generation and edit review release the DB connection for Gemini, then lock the quiz and recheck ownership, current revision, evidence and duplicates. Replacements require both `replace` and `revision`. HTTP 409 asks the editor to refresh.
+
+Each answer has a separate save queue. The latest choice stays in the current tab during a failure. Two delayed retries handle transient errors, followed by manual retry or a reconnect check. Only server saves survive a reload. The app warns before leaving with unsaved answers. No recovery data is written to browser storage. If a response goes missing after the server commits, that server save still counts. The server owns expiry and grading throughout.
+
+Catalogue and My learning use scoped SQL aggregates. In-memory rolling limits per minute allow 60 logins per client address, 20 per email and 30 signups per address. Each instructor gets 12 live requests to generate or review edits, or 30 demo generations. HTTP 429 includes retry feedback. Limits reset on restart and apply per process. Configure trusted proxy forwarding and shared edge limits for a multi-worker deployment.
 
 ## Development and tests
 
@@ -100,7 +121,7 @@ docker exec edunexus-dev-db createdb -U nexus nexus_test
 docker exec edunexus-dev-db createdb -U nexus nexus_e2e
 docker build -t edunexus-converter -f api/Converter.Dockerfile api
 Set-Location api
-uv sync --locked
+uv sync --frozen
 uv run alembic upgrade head
 uv run python seed.py
 uv run alembic check
@@ -117,13 +138,16 @@ npm run build
 npm run dev -- --host 127.0.0.1 --port 5182
 ```
 
-For backend tests, start a fresh terminal at the root. The live synthetic-only test runs if GEMINI_API_KEY is present in that process. Tests write synthetic accounts to the dedicated test database.
+For backend tests, start a fresh terminal at the root. Live tests require both explicit RUN_LIVE_TESTS=1 and credentials. Ordinary runs keep them off. Tests write synthetic accounts to the dedicated test database.
 
 ```powershell
 Set-Location api
 $env:DATABASE_URL='postgresql+psycopg://nexus:devonly@127.0.0.1:55482/nexus_test'
 $env:TEST_DATABASE_URL=$env:DATABASE_URL
+$env:RUN_LIVE_TESTS='0'
+uv run ruff check .
 uv run alembic upgrade head
+uv run alembic check
 uv run python -m pytest -q
 ```
 
@@ -132,6 +156,8 @@ For browser tests, use the production build and an isolated seeded database. The
 ```powershell
 $env:DATABASE_URL='postgresql+psycopg://nexus:devonly@127.0.0.1:55482/nexus_e2e'
 $env:UPLOAD_DIR='../.local/test-uploads'
+$env:PROVIDER='demo'
+$env:GEMINI_API_KEY=''
 uv run alembic upgrade head
 uv run python seed.py
 uv run uvicorn main:app --port 8092
@@ -139,6 +165,7 @@ uv run uvicorn main:app --port 8092
 
 ```powershell
 Set-Location web
+$env:E2E_URL='http://127.0.0.1:8092'
 npx playwright install chromium firefox webkit
 npm test
 ```
@@ -149,7 +176,7 @@ See [verification](docs/verification.md) for the clean Compose variant, design t
 
 1. Start with a fresh production database and volumes. Set APP_ENV=production, PROVIDER=gemini, the server key, a supported model and a unique URL-safe high-entropy POSTGRES_PASSWORD through a protected secret store. A changed environment variable will not rotate an existing PostgreSQL password.
 2. Build the locked images, back up data and run `docker compose up -d --build --wait`. Startup applies Alembic migrations before serving requests. Run `docker compose exec app python create_instructor.py` in a trusted terminal. Never run the demo seed on a production database.
-3. Terminate HTTPS with a reverse proxy such as Caddy. Point your domain to the host and use a Caddyfile site block with `reverse_proxy 127.0.0.1:8187`. Redirect HTTP, keep the database and spool private, set an 11 MiB request ceiling, allow at least 100 seconds for generation, and rate-limit authentication and generation. Only expose the HTTPS site. Verify Secure cookies through the public origin.
+3. Terminate HTTPS with a reverse proxy such as Caddy. Point your domain to the host and use a Caddyfile site block with `reverse_proxy 127.0.0.1:8187`. Redirect HTTP, keep the database and spool private, set an 11 MiB request ceiling, allow at least 250 seconds for generation, and rate-limit authentication and generation. Only expose the HTTPS site. Verify Secure cookies through the public origin.
 4. Retain and back up database and private uploads together. Restore-test them. Monitor health, failed conversions, generation quotas and overdue attempts. Keep the converter isolated. Review dependency licences, including PyMuPDF, before redistribution.
 
-This is a single-host assignment build. Further hardening includes identity verification and recovery, edge throttling, malware scanning, deletion and retention policies, audited storage encryption, database pagination and batched queries, and a separate durable generation queue. Only body paragraphs are extracted from Word. Tables, diagrams and scanned documents may need preprocessing. The bounded initial chunk window can miss later passages. Retrieval or user-selected page ranges would improve long lessons.
+This is a single-host assignment build. Further hardening includes identity verification and recovery, edge throttling, malware scanning, deletion and retention policies, audited storage encryption, database pagination, and a separate durable generation queue. Only body paragraphs are extracted from Word. Tables, diagrams and scanned documents may need preprocessing. Representative sampling can miss individual facts. Retrieval or user-selected page ranges would improve long lessons.

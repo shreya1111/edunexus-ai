@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import {
   Check,
@@ -10,6 +11,7 @@ import {
   Quote,
 } from "lucide-react";
 import {
+  RequestError,
   type Course,
   type Studio,
   type Draft,
@@ -47,6 +49,7 @@ function Editor({
   q,
   busy,
   act,
+  canReplace,
   replace,
   edit,
   set,
@@ -56,6 +59,7 @@ function Editor({
   q: Draft;
   busy: boolean;
   act: (name: string, body?: object) => void;
+  canReplace: boolean;
   replace: () => void;
 }) {
   const [show, toggle] = useState(true),
@@ -107,6 +111,14 @@ function Editor({
           />
           <small>{q.difficulty}</small>
         </header>
+        <small role="status">
+          {dirty
+            ? "Save to check this edit."
+            : q.feedback ||
+              (q.verification === "demo"
+                ? "Sampling example · Manual source check"
+                : "Gemini checked this revision. Confirm it against the source.")}
+        </small>
         <Area
           label="Question"
           value={edit.stem}
@@ -153,17 +165,34 @@ function Editor({
           onChange={(explanation) => change({ explanation })}
           rows={3}
         />
-        {dirty ? (
+        {dirty ||
+        ["pending", "unavailable", "failed"].includes(q.verification) ? (
           <>
             <small>Saving creates a new revision and clears approval.</small>
             <section className={s.row}>
               <B
-                label="Save revision"
+                label={dirty ? "Save revision" : "Verify again"}
+                isDisabled={!dirty && q.verification === "failed"}
                 variant="primary"
                 isLoading={busy}
                 onClick={save}
               />
-              <B label="Discard edits" onClick={() => set(q)} />
+              {dirty ? (
+                <B label="Discard edits" onClick={() => set(q)} />
+              ) : (
+                <>
+                  <B
+                    label="Regenerate"
+                    isDisabled={busy || !canReplace}
+                    onClick={replace}
+                  />
+                  <B
+                    label="Reject"
+                    isDisabled={busy}
+                    onClick={() => confirm(true)}
+                  />
+                </>
+              )}
             </section>
           </>
         ) : (
@@ -178,7 +207,7 @@ function Editor({
             <B
               label="Regenerate"
               icon={<RefreshCw size={15} />}
-              isDisabled={busy}
+              isDisabled={busy || !canReplace}
               onClick={replace}
             />
             <B
@@ -246,12 +275,52 @@ export default function StudioPage({
     [difficulty, level] = useState("Medium"),
     [sources, choose] = useState<string[] | null>(null);
   const { busy, error: warning, run } = useAction();
+  const materials =
+    sources ?? c.data?.materials.slice(0, 12).map((x) => x.id) ?? [];
+  const ready = useData<{ configured: boolean; model?: string }>("/provider");
+  const coverage = useQuery({
+    queryKey: [
+      path,
+      "coverage",
+      materials,
+      quiz?.questions.map((x) => x.revision),
+    ],
+    enabled: !!quiz && materials.length > 0 && materials.length <= 12,
+    queryFn: () =>
+      post<{
+        remaining: number | null;
+        coverage: {
+          name: string;
+          selected: number;
+          total: number;
+          excluded: number;
+          partial?: number;
+        }[];
+      }>(path + "/coverage", { materials }),
+  });
+  const [working, work] = useState("");
+  const [retry, offerRetry] = useState<{
+    revision?: string;
+    replace?: string;
+    settings: string;
+  }>();
+  const settings = JSON.stringify([materials, count, difficulty]);
+  const left = coverage.data?.remaining;
+  const canReplace =
+    materials.length > 0 &&
+    materials.length <= 12 &&
+    !!coverage.data?.coverage.some((x) => x.selected > 0) &&
+    !!ready.data?.configured &&
+    (!demo || !!left);
   if (!quiz || !c.data) return <Loading error={error || c.error} />;
   const list = quiz.questions,
     approved = list.filter((x) => x.approved && !edits[x.revision]),
     q = list.find((x) => x.id === selected) || list[0];
-  const materials = sources ?? c.data.materials.map((x) => x.id);
-  function generate(replace?: string) {
+
+  function generate(replace?: string, repeated = false) {
+    if (!canReplace || (!replace && left != null && +count > left)) return;
+    offerRetry(undefined);
+    work("Generating and checking drafts…");
     run(async () => {
       notify("");
       const res = await post<{ ids: string[] }>(path + "/generate", {
@@ -259,6 +328,20 @@ export default function StudioPage({
         difficulty,
         materials,
         replace,
+        revision: replace ? q.revision : undefined,
+      }).catch((err: unknown) => {
+        if (
+          !repeated &&
+          err instanceof RequestError &&
+          [503, 504].includes(err.status)
+        ) {
+          offerRetry({
+            replace,
+            revision: replace ? q.revision : undefined,
+            settings,
+          });
+        }
+        throw err;
       });
       await refetch();
       pick(res.ids[0]);
@@ -274,9 +357,11 @@ export default function StudioPage({
     });
   }
   function act(url: string, body?: object) {
+    offerRetry(undefined);
     run(async () => {
       notify("");
       const edit = !url.endsWith("/approve") && !url.endsWith("/reject");
+      work(edit ? "Saving and checking this revision…" : "Updating draft…");
       await api(url, edit ? "PATCH" : "POST", body);
       await refetch();
       notify(
@@ -315,6 +400,7 @@ export default function StudioPage({
             }
             onClick={() =>
               run(async () => {
+                work("Publishing approved revisions…");
                 await post(path + "/publish", {
                   revisions: approved.map((x) => x.revision),
                 });
@@ -327,9 +413,54 @@ export default function StudioPage({
           />
         </section>
       </header>
-      <ErrorBox error={warning} />
+      <p>
+        <strong>{demo ? "Offline demo" : "Live Gemini"}</strong>{" "}
+        {demo ? (
+          <>
+            Six fixed examples. Difficulty changes the label only.{" "}
+            <a href="/api/sampling">Download Sampling.docx</a>
+          </>
+        ) : ready.data?.configured ? (
+          "Selected text, prior prompts and saved edits go to Gemini. Check every answer before approval."
+        ) : (
+          "Set GEMINI_MODEL and GEMINI_API_KEY on the server."
+        )}
+      </p>
+      <ErrorBox
+        error={warning || coverage.error?.message || ready.error?.message}
+      />
+      {warning &&
+        retry &&
+        settings === retry.settings &&
+        (!retry.replace || retry.revision === q?.revision) && (
+          <B
+            label="Retry generation once"
+            isDisabled={busy || !canReplace}
+            onClick={() => generate(retry.replace, true)}
+          />
+        )}
+      {warning.includes("Refresh") && (
+        <B
+          label="Refresh drafts"
+          onClick={() =>
+            run(async () => {
+              await refetch();
+              await coverage.refetch();
+            })
+          }
+        />
+      )}
+      {left != null && (
+        <small role="status">
+          {left} unused demo examples.{" "}
+          {left === 0 &&
+            (list.length
+              ? "Start another quiz or select other material."
+              : "Upload Sampling.docx or set PROVIDER=gemini on the server.")}
+        </small>
+      )}
       <p role="status" className={s.good}>
-        {busy ? "Working…" : notice}
+        {busy ? working || "Working…" : notice}
       </p>
       {(!q || more) && (
         <form
@@ -341,10 +472,18 @@ export default function StudioPage({
         >
           <section className={s.stack}>
             <h2>Source materials</h2>
+            <small role="status">
+              {materials.length} of 12 selected. Choose 1 to 12 lessons.
+              {c.data.materials.length > 12 &&
+                " The first 12 start selected. Deselect one to choose another."}
+            </small>
             {c.data.materials.map((m) => (
               <CheckboxInput
                 key={m.id}
                 label={m.name}
+                isDisabled={
+                  busy || (materials.length >= 12 && !materials.includes(m.id))
+                }
                 value={materials.includes(m.id)}
                 onChange={(v) =>
                   choose(
@@ -355,11 +494,13 @@ export default function StudioPage({
                 }
               />
             ))}
-            <small>
-              {demo
-                ? "Demo mode uses six local examples from the Sampling lesson. Nothing leaves this server."
-                : "Generating or regenerating sends selected lesson text and prior prompts to Google Gemini. Choose only authorised, non-sensitive materials."}
-            </small>
+            {coverage.data?.coverage.map((x, i) => (
+              <small key={i}>
+                {x.name} · {x.selected}/{x.total} passages ·{" "}
+                {x.total - x.selected} skipped ({x.excluded} sensitive)
+                {x.partial ? " · " + x.partial + " partial" : ""}
+              </small>
+            ))}
           </section>
           <section className={s.stack}>
             <section className={s.pair}>
@@ -386,10 +527,15 @@ export default function StudioPage({
                 </select>
               </label>
             </section>
+            {left != null && left > 0 && +count > left && (
+              <small role="status">
+                Reduce the question count to {left} or fewer.
+              </small>
+            )}
             <B
               label={demo ? "Generate demo drafts" : "Generate with Gemini"}
               type="submit"
-              isDisabled={!materials.length}
+              isDisabled={!canReplace || (left != null && +count > left)}
               variant="primary"
               isLoading={busy}
             />
@@ -441,6 +587,7 @@ export default function StudioPage({
             }
             act={act}
             busy={busy}
+            canReplace={canReplace}
             replace={() => generate(q.id)}
           />
         </section>

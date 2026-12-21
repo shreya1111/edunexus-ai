@@ -42,12 +42,33 @@ examples = [
 ]
 
 
+def allowed_stems(stem):
+    # Closed set of editorial transformations. Never infer equivalence by keyword overlap.
+    stems = {stem, "In this lesson, " + stem, stem + " (sampling)"}
+    if stem.startswith("What "):
+        stems.add("Which " + stem[5:])
+    if stem.startswith("What fraction of ") and " gives " in stem:
+        subject, target = stem[17:].rstrip("?").split(" gives ", 1)
+        stems.add(f"How large is {target} as a fraction of {subject}?")
+    return stems
+
+
 class Demo:
+    def verify(self, item):
+        return any(
+            item.quote == quote
+            and item.stem in allowed_stems(stem)
+            and item.explanation == explanation
+            and {o.id: o.text for o in item.options} == dict(zip("ABCD", choices))
+            and item.correctOptionId == "A"
+            for quote, stem, choices, explanation in examples
+        )
+
     def generate(self, chunks, count, difficulty, avoid):
         items = []
         for quote, stem, choices, explanation in examples:
             cid = next((k for k, v in chunks.items() if quote in v), None)
-            if cid and stem not in avoid:
+            if cid and allowed_stems(stem).isdisjoint(avoid):
                 items.append(
                     Draft(
                         stem=stem,

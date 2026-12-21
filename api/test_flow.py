@@ -2,9 +2,10 @@ import os
 import random
 from datetime import timedelta
 from types import SimpleNamespace
+
 import pytest
-from fastapi.testclient import TestClient
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
 
 os.environ["DATABASE_URL"] = os.getenv(
@@ -12,19 +13,20 @@ os.environ["DATABASE_URL"] = os.getenv(
 )
 assert make_url(os.environ["DATABASE_URL"]).database.endswith("_test")
 os.environ["PROVIDER"] = "demo"
-import db
+import assessment
 import auth
 import courses
-import studio
-import assessment
+import db
 import provider
-from main import app
+import studio
 from fixtures import root
+from main import app
 
 
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
     monkeypatch.setattr(courses, "STORE", tmp_path)
+    monkeypatch.setattr(auth, "_windows", {})
     emails = {}
     with db.Session.begin() as s:
         for role in ("student", "instructor", "other"):
@@ -262,7 +264,13 @@ def test_regenerate_reject_and_republish(setup):
     post(
         i,
         f"quizzes/{q}/generate",
-        {"materials": [m], "difficulty": "Hard", "count": 1, "replace": r["id"]},
+        {
+            "materials": [m],
+            "difficulty": "Hard",
+            "count": 1,
+            "replace": r["id"],
+            "revision": r["revision"],
+        },
     )
     fresh = i.get(f"/api/quizzes/{q}/studio").json()["questions"][0]
     assert fresh["stem"] != r["stem"] and not fresh["approved"]
@@ -283,3 +291,295 @@ def test_expired_session(monkeypatch):
     future = db.now() + timedelta(hours=13)
     monkeypatch.setattr(db, "now", lambda: future)
     assert c.get("/api/me").status_code == 401
+
+
+@pytest.mark.parametrize("name", ["Routing.pdf", "Scheduling.docx", "NormalForms.doc"])
+def test_extraction(name):
+    from fixtures import lessons
+    from ingest import parse
+
+    parts = parse((root / name).read_bytes(), name)
+    assert all(line in " ".join(text for _, text in parts) for line in lessons[name])
+    assert all(
+        loc.startswith("Page" if name.endswith("pdf") else "Paragraph")
+        for loc, _ in parts
+    )
+
+
+def edited(r, stem):
+    return {
+        **{k: v for k, v in r.items() if k in studio.Edit.model_fields},
+        "stem": stem,
+    }
+
+
+def test_review_binding(setup, monkeypatch):
+    i, _, _ = setup
+    _, _, q, items = prepare(i)
+    original = items[0]
+    path = "questions/" + original["id"]
+
+    def current():
+        return i.get(f"/api/quizzes/{q}/studio").json()["questions"][0]
+
+    def change(stem):
+        assert i.patch("/api/" + path, json=edited(current(), stem)).status_code == 200
+        return current()
+
+    def blocked(r):
+        assert not r["approved"] and r["feedback"]
+        post(i, path + "/approve", {"revision": r["revision"]}, 409)
+        post(i, f"quizzes/{q}/publish", {"revisions": [r["revision"]]}, 409)
+
+    post(i, path + "/approve", {"revision": original["revision"]})
+    wrong = "What fraction of the sampling rate gives twice the Nyquist frequency?"
+    blocked(change(wrong))
+    good = change(
+        "How large is the Nyquist frequency as a fraction of the sampling rate?"
+    )
+    assert good["verification"] == "demo" and not good["approved"]
+    post(i, path + "/approve", {"revision": good["revision"]})
+    with db.Session.begin() as session:
+        session.get(db.Chunk, good["chunkId"]).text += " New evidence."
+    blocked(current())
+    monkeypatch.setattr(studio, "MODE", "gemini")
+
+    class Reviewer:
+        result = False
+
+        def verify(self, item):
+            if self.result is None:
+                raise HTTPException(504, "Temporary outage")
+            return self.result
+
+    fake = Reviewer()
+    monkeypatch.setattr(studio, "provider", fake)
+    blocked(change(wrong))
+    blocked(change(original["stem"]))
+    fake.result = None
+    blocked(change(original["stem"]))
+    fake.result = True
+    ok = change(original["stem"])
+    assert ok["verification"] == "gemini"
+    post(i, path + "/approve", {"revision": ok["revision"]})
+    with db.Session.begin() as session:
+        session.get(db.Revision, ok["revision"]).verification = None
+    blocked(current())
+
+
+def test_selection_and_coverage(setup):
+    i, _, _ = setup
+    course, m, q, items = prepare(i)
+    with db.Session.begin() as session:
+        ids = [m]
+        for n in range(12):
+            mid = db.uid()
+            ids.append(mid)
+            session.add(
+                db.Material(id=mid, name=str(n), course=course, storage=db.uid())
+            )
+            session.flush()
+            if not n:
+                for pos in range(100):
+                    text = "passage " + str(pos) + " x" * 740
+                    if pos == 13:
+                        text = "password=excluded"
+                    if pos == 99:
+                        text += " Unique closing fact"
+                    session.add(
+                        db.Chunk(
+                            material=mid, position=pos, location=str(pos), text=text
+                        )
+                    )
+        session.flush()
+        sources, coverage = studio.select_context(session, course, ids[:12])
+        context = " ".join(sources.values())
+        assert all(
+            x in context for x in ["passage 0 ", "passage 50 ", "Unique closing fact"]
+        )
+        assert "excluded" not in context
+        assert 44000 < sum(map(len, sources.values())) <= 48000
+        assert sum(r["excluded"] for r in coverage) == 1
+    path = f"quizzes/{q}/generate"
+    for count, code in [(0, 422), (1, 200), (12, 200), (13, 422)]:
+        post(
+            i, path, {"materials": ids[:count], "count": 1, "difficulty": "Easy"}, code
+        )
+    post(i, path, {"materials": [m], "count": 1, "difficulty": "Easy"})
+    r = items[0]
+    post(i, "questions/" + r["id"] + "/approve", {"revision": r["revision"]})
+    result = post(
+        i,
+        path,
+        {
+            "materials": [m],
+            "count": 1,
+            "difficulty": "Easy",
+            "replace": r["id"],
+            "revision": r["revision"],
+        },
+        422,
+    )
+    assert "0 unused" in result["detail"]
+    assert i.get(f"/api/quizzes/{q}/studio").json()["questions"][0]["approved"]
+
+
+@pytest.mark.parametrize("race", ["reject", "edit", "replace"])
+def test_generation_concurrency(setup, monkeypatch, race):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    i, _, _ = setup
+    _, m, q, items = prepare(i)
+    second = client(i.get("/api/me").json()["email"])
+    r = items[0]
+    body = {
+        "materials": [m],
+        "count": 1,
+        "difficulty": "Hard",
+        "replace": r["id"],
+        "revision": r["revision"],
+    }
+    path = f"quizzes/{q}/generate"
+    started, release = Event(), Event()
+
+    class Slow(studio.Demo):
+        calls = 0
+
+        def generate(self, *args):
+            self.calls += 1
+            if self.calls == 1:
+                assert db.engine.pool.checkedout() == 0
+                started.set()
+                assert release.wait(8)
+            return super().generate(*args)
+
+    slow = Slow()
+    monkeypatch.setattr(studio, "provider", slow)
+    with ThreadPoolExecutor() as pool:
+        waiting = pool.submit(post, i, path, body, 409)
+        assert started.wait(5)
+        assert second.get(f"/api/quizzes/{q}/studio").status_code == 200
+        target = "questions/" + r["id"]
+        if race == "reject":
+            post(second, target + "/reject", {"revision": r["revision"]})
+        elif race == "edit":
+            assert (
+                second.patch(
+                    "/api/" + target, json=edited(r, "In this lesson, " + r["stem"])
+                ).status_code
+                == 200
+            )
+        else:
+            post(second, path, body)
+        release.set()
+        waiting.result()
+    calls = slow.calls
+    post(i, path, body, 409)
+    assert calls == slow.calls
+    after = i.get(f"/api/quizzes/{q}/studio").json()["questions"]
+    if race == "edit":
+        assert after[0]["stem"].startswith("In this lesson")
+    assert len(after) == (2 if race == "reject" else 3)
+
+
+def test_catalogue_queries(setup):
+    from sqlalchemy import event
+
+    i, student, _ = setup
+    counts = []
+
+    def count(*args):
+        counts.append(1)
+
+    for n in (1, 20):
+        for _ in range(n):
+            create(i)
+        counts.clear()
+        event.listen(db.engine, "before_cursor_execute", count)
+        try:
+            result = i.get("/api/courses").json()
+        finally:
+            event.remove(db.engine, "before_cursor_execute", count)
+        assert len(counts) == 3
+        assert len(result) == (1 if n == 1 else 21)
+        assert not any("materials" in x or "tests" in x for x in result)
+    assert result[0]["id"] not in student.get("/api/courses").text
+
+
+def test_limits(monkeypatch):
+    monkeypatch.setattr(auth, "_windows", {})
+    auth.limit("test", 1)
+    with pytest.raises(HTTPException) as err:
+        auth.limit("test", 1)
+    assert err.value.status_code == 429 and int(err.value.headers["Retry-After"]) > 0
+
+
+def test_configuration_and_production(setup, monkeypatch):
+    i, s, _ = setup
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-secret")
+    assert "synthetic-secret" not in i.get("/api/provider").text
+    assert s.get("/api/provider").status_code == 403
+    monkeypatch.setattr(studio, "MODE", "gemini")
+    assert i.get("/api/provider").json()["configured"]
+    assert not i.get("/api/provider").json()["liveVerified"]
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    assert not i.get("/api/provider").json()["configured"]
+    monkeypatch.setattr(db, "PROD", True)
+    assert not i.get("/api/health").json()["demo"]
+    import subprocess
+    import sys
+
+    env = {
+        **os.environ,
+        "APP_ENV": "production",
+        "PROVIDER": "demo",
+        "DATABASE_URL": "postgresql+psycopg://offline@localhost/guard_test",
+    }
+    result = subprocess.run(
+        [sys.executable, "-c", "import auth"], env=env, capture_output=True, check=False
+    )
+    assert result.returncode and b"Set PROVIDER=gemini" in result.stderr
+
+
+def test_rate_routes(setup, monkeypatch):
+    i, _, _ = setup
+    _, m, q, _ = prepare(i)
+    monkeypatch.setattr(auth, "_windows", {})
+    email = i.get("/api/me").json()["email"]
+    for _ in range(20):
+        auth.limit(("account", email), 20)
+    assert (
+        i.post(
+            "/api/auth/login", json={"email": email, "password": "samplePass!"}
+        ).status_code
+        == 429
+    )
+    with db.Session() as s:
+        author = auth.one(s, db.User, email=email).id
+    for _ in range(30):
+        auth.limit(("generation", author), 30)
+    post(
+        i,
+        f"quizzes/{q}/generate",
+        {"materials": [m], "difficulty": "Easy", "count": 1},
+        429,
+    )
+
+
+def test_mixed_course_and_unmatched_source(setup, monkeypatch):
+    i, _, _ = setup
+    course, m, q, _ = prepare(i)
+    other = upload(i, create(i), "Routing.pdf")
+    local = upload(i, course, "Scheduling.docx")
+    data = {"materials": [m, other], "difficulty": "Easy", "count": 1}
+    path = f"quizzes/{q}/generate"
+    from unittest.mock import Mock
+
+    backend = Mock()
+    monkeypatch.setattr(studio, "provider", backend)
+    post(i, path, data, 404)
+    result = post(i, path, {**data, "materials": [local]}, 422)
+    assert "Sampling.docx" in result["detail"]
+    backend.generate.assert_not_called()
+    assert i.get("/api/sampling").content == (root / "Sampling.docx").read_bytes()

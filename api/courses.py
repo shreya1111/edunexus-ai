@@ -3,7 +3,7 @@ from pathlib import Path
 from fastapi import APIRouter, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from auth import DB, Actor, course, get, instructor, one, require, rows, student
@@ -105,24 +105,83 @@ def detail(s, u, c):
     )
 
 
+def summaries(s, u, enrolled_only=False):
+    author = u.role == "instructor"
+    scope = select(Course.id).where(
+        Course.owner == u.id if author else Course.published
+    )
+    if enrolled_only:
+        scope = scope.join(Enrol, Enrol.course == Course.id).where(
+            Enrol.student == u.id
+        )
+    scope = scope.cte()
+    lessons = (
+        select(
+            Material.course,
+            func.count().label("total"),
+            func.count(Completion.id).label("done"),
+        )
+        .join(scope, scope.c.id == Material.course)
+        .outerjoin(
+            Completion,
+            and_(Completion.material == Material.id, Completion.student == u.id),
+        )
+        .group_by(Material.course)
+        .subquery()
+    )
+    tests = (
+        select(
+            Quiz.course,
+            func.count().label("total"),
+            func.count(Attempt.score).label("done"),
+        )
+        .join(scope, scope.c.id == Quiz.course)
+        .outerjoin(Attempt, and_(Attempt.quiz == Quiz.id, Attempt.student == u.id))
+        .where(True if author else Quiz.version > 0)
+        .group_by(Quiz.course)
+        .subquery()
+    )
+    stmt = (
+        select(
+            Course,
+            Enrol.id,
+            lessons.c.total,
+            lessons.c.done,
+            tests.c.total,
+            tests.c.done,
+        )
+        .join(scope, scope.c.id == Course.id)
+        .outerjoin(Enrol, and_(Enrol.course == Course.id, Enrol.student == u.id))
+        .outerjoin(lessons, lessons.c.course == Course.id)
+        .outerjoin(tests, tests.c.course == Course.id)
+        .order_by(Course.created.desc())
+    )
+    return [
+        Summary(
+            id=c.id,
+            title=c.title,
+            description=c.description,
+            published=c.published,
+            enrolled=bool(enrol),
+            lessons=m or 0,
+            quizzes=q or 0,
+            progress=Progress(
+                total=(m or 0) + (q or 0), done=(read or 0) + (graded or 0)
+            ),
+        )
+        for c, enrol, m, read, q, graded in s.execute(stmt)
+    ]
+
+
 @router.get("/courses")
 def catalogue(s: DB, u: Actor) -> list[Summary]:
-    filters = {"owner": u.id} if u.role == "instructor" else {"published": True}
-    return [detail(s, u, c) for c in reversed(rows(s, Course, **filters))]
+    return summaries(s, u)
 
 
 @router.get("/me/courses")
 def mine(s: DB, u: Actor) -> list[Summary]:
     student(u)
-    return [
-        detail(s, u, c)
-        for c in s.scalars(
-            select(Course)
-            .join(Enrol, Enrol.course == Course.id)
-            .where(Enrol.student == u.id, Course.published)
-            .order_by(Course.created.desc())
-        )
-    ]
+    return summaries(s, u, True)
 
 
 @router.get("/courses/{id}")

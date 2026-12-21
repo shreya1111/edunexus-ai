@@ -63,7 +63,7 @@ export default function Reader({
               <h3>{q.title}</h3>
               <small className={s.row}>
                 <Clock size={15} />
-                {q.minutes} min / {q.count} questions
+                {q.minutes} min / {q.count} {q.count === 1 ? "question" : "questions"}
               </small>
               {q.score !== null && (
                 <strong>

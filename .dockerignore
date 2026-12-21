@@ -13,3 +13,5 @@
 !api/alembic.ini
 !api/migrations/**
 **/__pycache__/
+
+!fixtures/Sampling.docx

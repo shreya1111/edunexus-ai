@@ -52,13 +52,27 @@ for (const width of [1440, 768, 390]) {
       await button(i, "New quiz").click();
       await i.getByLabel("Quiz title").fill("Sampling fundamentals");
       await keyboard(i, "Open review studio");
-      await button(i, "Generate demo drafts").click();
+      await expect(button(i, "Generate demo drafts")).toBeEnabled();
+      await shot(i, "generation");
+      if (width === 1440) {
+        await i.route(
+          "**/generate",
+          (route) =>
+            route.fulfill({
+              status: 503,
+              json: { detail: "Service unavailable" },
+            }),
+          { times: 1 },
+        );
+        await button(i, "Generate demo drafts").click();
+        await button(i, "Retry generation once").click();
+      } else await button(i, "Generate demo drafts").click();
       const source = button(i, "Sampling.docx / Paragraph 3");
       await expect(source).toBeVisible();
       await i
         .getByLabel("Question", { exact: true })
         .fill(
-          "Which fraction of the sampling rate gives the Nyquist frequency?",
+          "How large is the Nyquist frequency as a fraction of the sampling rate?",
         );
       await button(i, "Save revision").click();
       await expect(
@@ -127,7 +141,7 @@ for (const width of [1440, 768, 390]) {
           expect(await s.locator("fieldset").innerText()).toBe(before);
           await expect(answer).toBeChecked();
           expect(network.join("")).not.toMatch(
-            /"(key|quote|correctOptionId|explanation|revision|approved)"/,
+            /"(key|quote|correctOptionId|explanation|revision|approved|verification|evidence|feedback|chunkId|score)"/,
           );
         }
         if (j < 2) await button(s, "Next").click();

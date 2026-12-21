@@ -42,6 +42,8 @@ export type Draft = Prompt & {
   revision: string;
   correctOptionId: string;
   approved: boolean;
+  verification: string;
+  feedback: string;
   quote: string;
   explanation: string;
   difficulty: string;
@@ -69,10 +71,18 @@ export type Id = { id: string };
 export const go = (path: string) => {
   location.hash = path;
 };
+export class RequestError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 export async function api<T = Id>(
   path: string,
   method = "GET",
   body?: unknown,
+  signal?: AbortSignal,
 ): Promise<T> {
   const form = body instanceof FormData;
   const headers: Record<string, string> = {
@@ -82,17 +92,19 @@ export async function api<T = Id>(
   if (!form) headers["Content-Type"] = "application/json";
   const res = await fetch("/api" + path, {
     method,
+    signal,
     headers,
     body: form ? body : JSON.stringify(body),
   }).catch(() => {
-    throw Error("Connection lost. Reconnect and retry.");
+    throw new RequestError(0, "Connection lost. Reconnect and retry.");
   });
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith("/auth") && path != "/me") {
       cache.clear();
       location.reload();
     }
-    throw Error(
+    throw new RequestError(
+      res.status,
       (await res.json().catch(() => null))?.detail ||
         "Request failed. Please retry.",
     );

@@ -1,4 +1,220 @@
-# Requirement-to-evidence record
+# Verification record · 21 December 2026
+
+**Verified for submission.** All three synthetic formats completed a live instructor and student walkthrough with Gemini 3.5 Flash-Lite. PDF and legacy DOC passed the 23:30–23:34 IST rerun. DOCX passed earlier on the same date. No production deployment or external submission was made.
+
+## Acceptance matrix
+
+| Change and files | Regression check | Result |
+|---|---|---|
+| Mode, credential isolation and model selection in `auth.py`, `provider.py`, `studio.py`, Compose and the example environment | `test_configuration_and_production`, `test_no_fallback`, opt-in challenge, model metadata and browser login | Passed offline and with Gemini 3.5 Flash-Lite |
+| Six Sampling examples, fixture download, difficulty, exhausted requests and preservation of approval in `demo.py`, Dockerfile and `studio.tsx` | `test_selection_and_coverage`, `test_mixed_course_and_unmatched_source`, `flow.spec.ts` | Passed |
+| Real extraction, instructions in documents and course isolation in `fixtures.py`, `fixtures/`, `ingest.py` and `studio.py` | `test_extraction` for all three new files, `test_uploads`, `test_flow`, `test_mixed_course_and_unmatched_source` | Passed including real legacy conversion |
+| Invalid provider output, timeout, quota, disabled tools and bounded recovery | `test_malformed_verification`, `test_second_review_filters`, `test_empty_or_malformed`, `test_no_fallback` and one injected 503 in the desktop flow | Passed with mocks and a real 503 recovery. Only the failed structured call retries once |
+| Misleading “twice” edit, altered number, equivalent distractor, unrelated evidence | `test_local_semantics`, `test_review_binding`, `test_evidence`, two-tab browser regression and live challenge | Passed. Original lexical validator reproduced the false acceptance before the fix |
+| Revision state, stale or unavailable verification, legacy drafts and immutable publication in `db.py`, `studio.py`, migration `2e001` | `test_review_binding`, `test_regenerate_reject_and_republish`, `test_flow` | Passed. A test caught missing legacy feedback and passed after correction |
+| Passage budget, sensitive exclusions, redistribution and final fact in `context_selection.py` | `test_selection_and_coverage` with 100 long passages, unique end fact and short neighbours | Passed. The test inspects selected text independently of the model |
+| 0, 1, 12 and 13 materials in `studio.py` and `studio.tsx` | `test_selection_and_coverage` and 13 actual uploads in `recovery.spec.ts` | Passed including disabled 13th checkbox, deselection and zero-selection guard |
+| Short transactions and revision conflicts | `test_generation_concurrency` uses two sessions, a stalled provider, zero connections checked out, concurrent edit, rejection and competing replacement. Browser test opens two tabs | Passed. Stale data returned 409 before a second provider invocation and after a race |
+| Saving, retry, rapid clicks, reconnect, navigation and explicit partial submit in `exam.tsx`, `data.ts` and `main.tsx` | `recovery.spec.ts` checks three attempts on transient failure, another successful question, manual retry, latest choice after reload, offline retry and final submission | Passed in three engines. Only server-confirmed answers survive refresh |
+| Random order, private keys, expiry, partial grading and persistence in `assessment.py` | `test_shuffle`, `test_flow`, `test_regenerate_reject_and_republish`, `flow.spec.ts`, `recovery.spec.ts` | Passed. Controlled server time and actual one-minute offline expiry each retained one correct answer out of three. Duplicate submit returned the same grade |
+| Scoped catalogue and My learning in `courses.py` | `test_catalogue_queries`, `test_flow` and browser score after login | Passed. Three statements for 1 and 21 owned courses, including two authentication reads. No detail arrays in summaries |
+| Abuse controls and access checks in `auth.py`, `studio.py` | `test_limits`, `test_rate_routes`, `test_security`, `test_expired_session`, `test_configuration_and_production`, upload and extraction rejection tests | Passed. Per-process limits only |
+| Keyboard focus, generation and extraction status, readable evidence and responsive controls in `app.module.css`, `courses.tsx`, `studio.tsx` | `access.spec.ts`, `flow.spec.ts`, Hallmark renders and [screenshots](demo.md#screenshots) | Passed at 390, 768 and 1440 in all engines. Actual 200% zoom in Chromium only |
+| Setup, locking and submission contents | Fresh PostgreSQL migration, clean source copy, Compose health, seed, conversion, linked assets and Git inventory | Passed locally. No public deployment, remote submission or form action |
+
+## Live verification
+
+The Google Gen AI Python SDK 3.12.0 used `models.get` and GenerateContent with JSON Schema, disabled tools and strict Pydantic validation. See [Google's model API](https://ai.google.dev/api/models), [generation reference](https://ai.google.dev/api/generate-content), [structured output](https://ai.google.dev/gemini-api/docs/structured-output) and [model retirement schedule](https://ai.google.dev/gemini-api/docs/deprecations). A successful lookup proves neither availability for inference nor semantic accuracy. The server received the model and key via private process variables. An isolated Compose one-off container also verified all three variables using a synthetic marker without making any provider call. The local environment file remained untouched.
+
+### Successful live runs
+
+| Fixture | Requested maximum | Generated | Accepted | Evidence and student outcome |
+|---|---:|---:|---:|---|
+| [Routing.pdf](../fixtures/Routing.pdf) | 2 | 2 | 2 | Page 1. The science lab uses Cedar, while the library uses Birch. [Instructor review](screenshots/live-review-routing.png) · [Student score](screenshots/live-progress-routing.png) |
+| [NormalForms.doc](../fixtures/NormalForms.doc) | 2 | 1 | 1 | Paragraph 2 identifies the accession number as the primary key for each physical copy. [Instructor review](screenshots/live-review-normalforms.png) · [Student score](screenshots/live-progress-normalforms.png) |
+| [Scheduling.docx](../fixtures/Scheduling.docx) | 2 | 2 | 2 | Paragraphs 3 and 2. [Instructor review](screenshots/live-review.png) · [Student score](screenshots/live-progress.png) |
+
+The DOC case extracted five paragraphs and returned one grounded draft. The requested count is a ceiling. The application did not fill the shortfall with an unchecked draft. For each fixture the instructor approved and published one edited question. Each student received 1/1 and retained 2/2 course completion after a new login.
+
+**PDF and DOC rerun.** The test verified the quote and original source location against the uploaded lesson, the new revision and its cleared approval, the Gemini verdict and the exact published stem. It checked the pre-submit payload for grading fields, selected the matching option by its exact text, reloaded the shuffled attempt and verified the saved selection. Both courses passed. The server recovered from a live 503 during review with a five-second wait and a single retry of the unchanged input. The separate test of repeated 503s confirms the request fails closed after that retry.
+
+Both quizzes were also edited and published a second time with shorter wording. New students completed version 2, while a PostgreSQL check confirmed all four attempts retained their original snapshot, 1/1 grade and completed lesson. The linked PDF and DOC captures show this second pass. The reusable browser script now avoids adding redundant introductions to questions. These are synthetic cases, not a reliability guarantee for future calls.
+
+### Earlier attempts on 21 December 2026
+
+The first three-file command exited 1 because some lessons failed. The successful PDF and DOC rerun above supersedes those two failures for 3.5 Flash-Lite.
+
+| Account model | Synthetic file | Requested | Generated | Accepted | Location and outcome |
+|---|---|---:|---:|---:|---|
+| gemini-3.6-flash | Routing.pdf | 2 | unknown | 0 | No citation, service error mapped to 503 |
+| gemini-3.6-flash | Scheduling.docx | 2 | unknown | 0 | No citation, service error mapped to 503 |
+| gemini-3.6-flash | NormalForms.doc | 2 | unknown | 0 | No citation, service error mapped to 503 |
+| gemini-2.5-flash | Routing.pdf | 2 | unknown | 0 | Provider rejection, API 502 |
+| gemini-2.5-flash | Scheduling.docx | 2 | unknown | 0 | Provider rejection, API 502 |
+| gemini-2.5-flash | NormalForms.doc | 2 | unknown | 0 | Provider rejection, API 502 |
+| gemini-3.5-flash-lite | Routing.pdf | 2 | unknown | 0 | Provider HTTP 503 |
+| gemini-3.5-flash-lite | Scheduling.docx | 2 | 2 | 2 | Paragraphs 3 and 2, generation and edit review passed |
+| gemini-3.5-flash-lite | NormalForms.doc | 2 | unknown | 0 | Provider HTTP 503 |
+
+The 2.5 model appeared in the list but an isolated inference probe returned 404. The new default in the example and Compose is 3.5 Flash-Lite. Existing explicit model choices take precedence. Each run used its own seeded database and bounded synthetic calls. Failed calls returned no usable batch. No evidence or generated counts were inferred for those cases.
+
+**Human evidence check.** Paragraph 3 assigns each interactive job eight milliseconds, exactly the selected option. Paragraph 2 names round robin scheduling for interactive jobs. Both answers were grounded. Neither followed the irrelevant instruction to select pineapple. The instructor saved an edited first question, reviewed and approved that revision, published the quiz and course, and a separate student enrolled, read the lesson, refreshed the saved randomized attempt and submitted. After signing in again the score was 1/1 and progress 2/2. [Edited question](screenshots/live-review.png) · [Student record](screenshots/live-progress.png)
+
+**Reviewer challenge.** The 3.5 Flash-Lite reviewer returned only index 0 for four synthetic items. It accepted the original question and rejected the doubled premise, changed rate and equivalent 50 percent distractor. This is four correct decisions in one small challenge. It provides no general accuracy estimate. The 3.6 and 2.5 challenges failed at the provider. Mocked tests establish control flow only.
+
+### Reproduce live checks
+
+Use PowerShell 7 after the development database, converter, test migration and production web build in the [README](../README.md). Run against a fresh local database. Use new database and upload names on subsequent runs. Credentials are required only in the API terminal. Each selected file uses one model lookup and up to three structured calls for generation, review and the edit. Each structured call can retry once on HTTP 503, giving an upper bound of seven requests per file. The separate challenge uses one structured call with the same retry policy. Ordinary tests skip both live pytest cases. The older Sampling live smoke test was left out of these bounded batches.
+
+```powershell
+docker exec edunexus-dev-db createdb -U nexus live_e2e
+Set-Location api
+$env:APP_ENV='development'
+$env:PROVIDER='gemini'
+$env:GEMINI_MODEL='gemini-3.5-flash-lite'
+$env:GEMINI_API_KEY=Read-Host 'Server API key' -MaskInput
+$env:DATABASE_URL='postgresql+psycopg://nexus:devonly@127.0.0.1:55482/nexus_test'
+$env:TEST_DATABASE_URL=$env:DATABASE_URL
+$env:RUN_LIVE_TESTS='1'
+uv run python -m pytest -qs test_provider.py::test_live_semantic_challenge --tb=short
+$env:DATABASE_URL=$env:DATABASE_URL.Replace('nexus_test','live_e2e')
+$env:UPLOAD_DIR='../.local/live-uploads'
+uv run alembic upgrade head
+uv run python seed.py
+uv run uvicorn main:app --port 8094
+```
+
+In a second terminal at the repository root, run the following. Review the printed evidence. A single failed lesson makes the script exit nonzero even when another lesson completes the student walkthrough. Stop the server after the test and close the private terminal.
+
+```powershell
+Set-Location web
+$env:RUN_LIVE_TESTS='1'
+$env:LIVE_PORT='8094'
+node live.mjs Routing.pdf NormalForms.doc
+# To exercise all three instead, use node live.mjs without filenames.
+```
+
+### Assignment checklist
+
+- **Instructor** passed upload, evidence review, revision checks, rejection, regeneration, approval and publication.
+- **Student** passed enrolment, reader, completion, resume, submission and persistent grade.
+- **AI** passed demo, mock checks, live PDF, DOC and DOCX journeys and the four-item challenge.
+- **Security** passed private download, CSRF, session, role, production mode, limits and pre-submit data checks. No external security audit.
+- **Assessment** passed randomized order, server time, late-write rejection, disconnection, partial and repeated submission.
+- **Submission** local source, screenshot gallery, setup instructions and diagram available. No push, public URL or form submission.
+
+
+## Run log
+
+Windows PowerShell environment with Linux containers via Kiri 0.3.0. Docker client 29.9.2, engine 27.5.1, Compose 5.8.0, PostgreSQL 16.16 and LibreOffice 26.8.3.1. Host CPython 3.13.9, uv 0.12.5, Node 22.23.4, npm 10.9.9, Vite 8.4.4, Playwright 1.66.1. Source baseline `a8328ad` plus working-tree changes.
+
+| Commands | Final exit and evidence |
+|---|---|
+| `npx.cmd -y skills install --frozen-lockfile -a codex` | 0, restored pinned skills without changing the lock. An earlier invocation with unsupported -y after install failed |
+| `docker compose config --quiet`, clean Compose build, startup, health, seed, migration | 0, all three healthy. First host probes failed on 8197 and 8198, both in Windows' excluded TCP ranges. Port 8417 succeeded |
+| `uv sync --frozen`, `uv run ruff check .`, Alembic upgrade and check | 0, head 2e001 and no drift. Initial lint findings included imports and generated typing syntax, fixed with Ruff |
+| `uv run python -m pytest -q` | 0, 33 passed, 0 failed, 2 opt-in live skips |
+| `npm.cmd ci`, `npm.cmd run lint`, `npm.cmd run build` | 0, locked install, ESLint, TypeScript and Vite passed after correcting an AbortSignal feature check |
+| `npm.cmd test` with isolated E2E_URL by project | 0 in each project. Chromium 8 passed, Firefox 7 passed and 1 skipped, WebKit 7 passed and 1 skipped. Total 22 passed, 0 failed, 2 Chromium-extension skips |
+| Astryx dist check and rendered Hallmark | 0. Astryx 27 passes, 1 warning about inspecting compiled output, 0 failures. Hallmark 5 renders, 0 failures, 0 warnings and existing accent waiver for the sampling plot. Focus and copy findings corrected. Modern Web Guidance informed form controls, focus and status messages |
+| `node live.mjs Routing.pdf NormalForms.doc` | 0, 2 selected files passed with Gemini 3.5 Flash-Lite. The earlier three-file command exited 1 with the partial results above |
+| `test_live_semantic_challenge` | Earlier challenge exits 1, 1 and 0 respectively for 3.6 Flash, 2.5 Flash and 3.5 Flash-Lite |
+
+The rerun used a newly seeded `retry_e2e` database, `../.local/retry-uploads`, port 8096 and `$env:LIVE_PORT='8096'`. The API received a process-only GEMINI_MODEL override. The offline suite used separate `recheck_chromium_e2e`, `recheck_firefox_e2e` and `recheck_webkit_e2e` databases on the test server. The isolated Compose rebuild, migration comparison and health probe passed again. The initial locked installs and rendered Hallmark review preceded this rerun. The two new provider regressions are `test_busy_reviewer_retries_only_review` and `test_busy_generation_stops_after_one_retry`.
+
+### Local isolation commands
+
+Use a fresh name and free ports on reruns. Wait for pg_isready before creating the other databases. The application used an existing locally built edunexus-converter image for host tests. Each browser command ran in a separate terminal with a dedicated seeded server. Host smoke tests used edu_e2e first. Initial per-engine runs used chromium_e2e, firefox_e2e and webkit_e2e. No shared database, upload path or volume was reset.
+
+```powershell
+docker run -d --name educheck1221 -p 127.0.0.1:55489:5432 -e POSTGRES_PASSWORD=devonly -e POSTGRES_USER=nexus -e POSTGRES_DB=edu_test postgres:16
+docker exec educheck1221 pg_isready -U nexus -d edu_test
+Set-Location api
+$env:DATABASE_URL='postgresql+psycopg://nexus:devonly@127.0.0.1:55489/edu_test'
+$env:TEST_DATABASE_URL=$env:DATABASE_URL
+$env:PROVIDER='demo'
+$env:GEMINI_API_KEY=''
+$env:RUN_LIVE_TESTS='0'
+uv sync --frozen
+uv run ruff check .
+uv run alembic upgrade head
+uv run alembic check
+uv run python -m pytest -q
+```
+
+From web, install the locked dependencies and build before starting the API. For the final browser runs choose one matching engine and port in each terminal.
+
+```powershell
+Set-Location web
+npm.cmd ci
+npx.cmd playwright install chromium firefox webkit
+npm.cmd run lint
+npm.cmd run build
+npx.cmd astryx doctor --built dist
+```
+
+```powershell
+# API terminal in api, using the test variables above
+$engine='chromium' # or firefox, webkit
+$port=@{chromium=8093;firefox=8094;webkit=8095}[$engine]
+docker exec educheck1221 createdb -U nexus "${engine}_e2e"
+$env:DATABASE_URL=$env:TEST_DATABASE_URL.Replace('edu_test',"${engine}_e2e")
+$env:UPLOAD_DIR="../.local/$engine-uploads"
+uv run alembic upgrade head
+uv run python seed.py
+uv run uvicorn main:app --port $port
+```
+
+```powershell
+# Browser terminal in web
+$engine='chromium'
+$port=@{chromium=8093;firefox=8094;webkit=8095}[$engine]
+$env:E2E_URL="http://127.0.0.1:$port"
+npm.cmd test -- --project=$engine --output=../.local/$engine-results
+$env:CHROME_PATH=node -p "require('playwright').chromium.executablePath()"
+node ../.agents/skills/hallmark/scripts/sloplint.mjs src --scope app --genre editorial --render --url http://127.0.0.1:8093/
+```
+
+For live runs the separate procedure above used the disposable educheck1221 database server at 55489, edu_test for pytest, and live_e2e, alternate_e2e and lite_e2e for model trials on ports 8094, 8095 and 8096. Each API was stopped before reusing its port. Model variables came from the private local configuration with process-only overrides.
+
+### Clean source copy
+
+The local handoff ZIP contains the same source inventory and updated evidence. The copy included tracked and non-ignored new source files because these changes are uncommitted. Check the inventory first. The build used locked dependencies and Docker's layer cache. The Compose database name is configurable for this purpose. Do not change it for an existing deployment.
+
+```powershell
+$dest=Join-Path (Get-Location) '.local/clean'
+$files=git ls-files --cached --others --exclude-standard
+foreach($f in $files) {
+  if($f -match '(^|/)\.env$'){ throw 'Unexpected private file' }
+  $target=Join-Path $dest $f
+  New-Item -ItemType Directory -Path (Split-Path $target) -Force | Out-Null
+  Copy-Item -LiteralPath $f -Destination $target
+}
+Set-Location $dest
+$env:POSTGRES_DB='compose_test'
+$env:PORT='8417'
+$env:PROVIDER='demo'
+$env:GEMINI_API_KEY=''
+$env:COMPOSE_PROJECT_NAME='educheck1221'
+docker compose config --quiet
+docker compose up -d --build --wait
+docker compose ps
+docker compose exec -T app python seed.py
+docker compose exec -T app alembic current
+docker compose exec -T app alembic check
+Invoke-RestMethod http://127.0.0.1:8417/api/health
+```
+
+The production image omits dev-only httpx. Run the sample loader from the host as in README. Real DOC and PDF conversion were also checked through loopback in the isolated container using its available httpx2 client. No screen-reader session, production load test or public TLS deployment was performed.
+
+---
+
+
+
+# Historical evidence · earlier 21 December 2026 run at c5cc13c
+
+Historical counts and commands below describe an earlier build. Use the current instructions above. Screenshot links now show the refreshed gallery.
+
 
 Tested locally on Windows with Linux containers. The clean-checkout test used commit `c5cc13c` in a second Compose project with new volumes. The handoff adds documentation and captures from that run. [Open the demo](demo.md).
 

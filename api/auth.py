@@ -1,7 +1,10 @@
 import hashlib
 import os
 import secrets
+import time
+from collections import deque
 from datetime import timedelta
+from threading import Lock
 from typing import Annotated
 
 from argon2 import PasswordHasher
@@ -93,8 +96,32 @@ def issue(s, u, response):
     return identity(u, login)
 
 
+_windows = {}
+_guard = Lock()
+
+
+def limit(key, maximum):
+    with _guard:
+        now = time.monotonic()
+        for name, entries in list(_windows.items()):
+            if entries[-1] <= now - 60:
+                del _windows[name]
+        window = _windows.setdefault(key, deque())
+        while window and window[0] <= now - 60:
+            window.popleft()
+        if len(window) >= maximum:
+            delay = int(61 + window[0] - now)
+            raise HTTPException(
+                429,
+                f"Too many requests. Retry in {delay} seconds.",
+                headers={"Retry-After": str(delay)},
+            )
+        window.append(now)
+
+
 @router.post("/auth/signup")
-def signup(body: Credentials, s: DB, response: Response) -> Profile:
+def signup(body: Credentials, s: DB, response: Response, request: Request) -> Profile:
+    limit(("signup", request.client.host if request.client else "unknown"), 30)
     u = User(
         email=body.email.lower(), password=hasher.hash(body.password), role="student"
     )
@@ -107,7 +134,9 @@ def signup(body: Credentials, s: DB, response: Response) -> Profile:
 
 
 @router.post("/auth/login")
-def signin(body: Credentials, s: DB, response: Response) -> Profile:
+def signin(body: Credentials, s: DB, response: Response, request: Request) -> Profile:
+    limit(("login", request.client.host if request.client else "unknown"), 60)
+    limit(("account", body.email.lower()), 20)
     u = s.scalar(select(User).filter_by(email=body.email.lower()))
     try:
         if not u or not hasher.verify(u.password, body.password):

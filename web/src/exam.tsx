@@ -2,6 +2,9 @@ import { useState, useEffect, useRef } from "react";
 import { Timer, CheckCircle2 } from "lucide-react";
 import {
   api,
+  RequestError,
+  cache,
+  type Profile,
   post,
   type Course,
   type Attempt,
@@ -39,21 +42,132 @@ function Result({ id, course }: { id: string; course: string }) {
     </section>
   );
 }
+type Save = {
+  option: string;
+  state: "pending" | "failed" | "saved";
+  retryable?: boolean;
+  message?: string;
+};
+type Saves = Record<string, Save>;
+
+function useAnswers(path: string, active: boolean, refresh: () => unknown) {
+  const [saves, show] = useState<Saves>({});
+  const latest = useRef<Saves>({});
+  const queues = useRef<Record<string, Promise<void>>>({});
+  const session = useRef<AbortController | null>(null);
+  const account = cache.getQueryData<Profile>(["/me"])?.csrf;
+  const dirty = active && Object.values(saves).some((x) => x.state !== "saved");
+  useEffect(() => {
+    if (!active) return;
+    const control = new AbortController();
+    session.current = control;
+    return () => {
+      control.abort();
+      latest.current = {};
+      queues.current = {};
+    };
+  }, [path, active, account]);
+
+  function save(id: string, option: string) {
+    const control = session.current;
+    if (!active || !control || control.signal.aborted) return;
+    const entry: Save = { option, state: "pending" };
+    function write(value: Save) {
+      latest.current = { ...latest.current, [id]: value };
+      show(latest.current);
+    }
+    write(entry);
+    const current = () =>
+      !control.signal.aborted &&
+      latest.current[id] === entry &&
+      !!account &&
+      cache.getQueryData<Profile>(["/me"])?.csrf === account;
+    // Serialize PUTs for one question only. Superseded queued changes never leave the tab.
+    queues.current[id] = (queues.current[id] ?? Promise.resolve()).then(
+      async () => {
+        for (const delay of [0, 600, 1800]) {
+          if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+          if (!current()) return;
+          try {
+            if (!navigator.onLine) throw new RequestError(0, "Offline");
+            await api(
+              path + "/answers/" + id,
+              "PUT",
+              { optionId: option },
+              typeof AbortSignal.any === "function" &&
+                typeof AbortSignal.timeout === "function"
+                ? AbortSignal.any([control.signal, AbortSignal.timeout(12000)])
+                : control.signal,
+            );
+            if (current()) write({ option, state: "saved" });
+            return;
+          } catch (e) {
+            if (!current()) return;
+            const status = e instanceof RequestError ? e.status : 0;
+            const retryable = [0, 408, 500, 502, 503, 504].includes(status);
+            if (retryable && navigator.onLine && delay < 1800) continue;
+            write({
+              option,
+              state: "failed",
+              retryable,
+              message: (e as Error).message,
+            });
+            if (status === 409) refresh();
+            return;
+          }
+        }
+      },
+    );
+  }
+  function retry() {
+    for (const [id, x] of Object.entries(latest.current))
+      if (x.state === "failed" && x.retryable) save(id, x.option);
+  }
+  useEffect(() => {
+    if (!dirty) return;
+    function leave(e: Event) {
+      if (!window.confirm("Unsaved answers will be lost. Leave this attempt?"))
+        e.preventDefault();
+    }
+    function unload(e: BeforeUnloadEvent) {
+      e.preventDefault();
+      e.returnValue = true;
+    }
+    window.addEventListener("beforeunload", unload);
+    window.addEventListener("attemptleave", leave);
+    return () => {
+      window.removeEventListener("beforeunload", unload);
+      window.removeEventListener("attemptleave", leave);
+    };
+  }, [dirty]);
+  return { saves, retry, save };
+}
+
 export default function Exam({ id, course }: { id: string; course: string }) {
   const path = "/attempts/" + id;
   const { data, error, refetch } = useData<Attempt>(path);
   const [remaining, tick] = useState<number | null>(null),
     [i, pick] = useState(0),
     [open, confirm] = useState(false);
-  const [answers, update] = useState<Record<string, string>>({}),
-    [finished, finish] = useState(false);
-  const [pending, setPending] = useState(0),
-    [failed, warn] = useState("");
-  const queue = useRef(Promise.resolve());
+  const [finished, finish] = useState(false);
   const action = useAction();
   const expiry = data?.expiry,
     server = data?.serverTime,
     submitted = finished || data?.submitted;
+  const { saves, retry, save } = useAnswers(
+    path,
+    !!data && !submitted && remaining !== 0,
+    refetch,
+  );
+  useEffect(() => {
+    const reconnect = async () => {
+      const fresh = await refetch();
+      if (fresh.isSuccess && fresh.data && !fresh.data.submitted && !open)
+        retry();
+    };
+    window.addEventListener("online", reconnect);
+    return () => window.removeEventListener("online", reconnect);
+  }, [refetch, retry, open]);
   useEffect(() => {
     if (!expiry || !server || submitted) return;
     const end = performance.now() + Date.parse(expiry) - Date.parse(server);
@@ -69,11 +183,10 @@ export default function Exam({ id, course }: { id: string; course: string }) {
       }
     }, 250);
     document.addEventListener("visibilitychange", sync);
-    window.addEventListener("online", sync);
+
     return () => {
       clearInterval(interval);
       document.removeEventListener("visibilitychange", sync);
-      window.removeEventListener("online", sync);
     };
   }, [expiry, server, submitted, refetch]);
   if (submitted) return <Result id={id} course={course} />;
@@ -89,29 +202,14 @@ export default function Exam({ id, course }: { id: string; course: string }) {
     );
   const q = data.questions[i],
     total = data.questions.length,
-    saved = { ...data.answers, ...answers };
-  const left = total - Object.keys(saved).length;
-  function save(optionId: string) {
-    const id = q.id;
-    update((prev) => ({ ...prev, [id]: optionId }));
-    setPending((n) => n + 1);
-    queue.current = queue.current.then(async () => {
-      try {
-        await api(path + "/answers/" + id, "PUT", { optionId });
-        warn("");
-      } catch (e) {
-        update((prev) => {
-          if (prev[id] !== optionId) return prev;
-          const restored = { ...prev };
-          delete restored[id];
-          return restored;
-        });
-        warn("Answer not saved. " + (e as Error).message);
-        refetch();
-      } finally {
-        setPending((n) => n - 1);
-      }
-    });
+    selected = saves[q.id]?.option ?? data.answers[q.id];
+  const pending = Object.values(saves).some((x) => x.state === "pending");
+  const failed = data.questions.filter((x) => saves[x.id]?.state === "failed");
+  const left = data.questions.filter(
+    (x) => !data.answers[x.id] && saves[x.id]?.state !== "saved",
+  ).length;
+  function status(id: string) {
+    return saves[id]?.state ?? (data?.answers[id] ? "saved" : "unanswered");
   }
   const time =
     remaining ??
@@ -136,7 +234,22 @@ export default function Exam({ id, course }: { id: string; course: string }) {
             ? "One minute or less remaining"
             : ""}
       </section>
-      <ErrorBox error={failed || action.error} />
+      <ErrorBox error={action.error} />
+      {failed.length > 0 && (
+        <section role="alert" className={s.stack}>
+          <strong>
+            Unsaved questions ·{" "}
+            {failed.map((x) => data.questions.indexOf(x) + 1).join(", ")}
+          </strong>
+          <p>
+            {saves[failed[0].id].message} Only saved answers survive refresh or
+            leaving this page. The timer keeps running.
+          </p>
+          {failed.some((x) => saves[x.id].retryable) && (
+            <B label="Retry unsaved answers" onClick={retry} />
+          )}
+        </section>
+      )}
       <section className={s.exam}>
         <section>
           <fieldset className={s.answers}>
@@ -146,8 +259,8 @@ export default function Exam({ id, course }: { id: string; course: string }) {
                 <input
                   type="radio"
                   name={q.id}
-                  checked={saved[q.id] === o.id}
-                  onChange={() => save(o.id)}
+                  checked={selected === o.id}
+                  onChange={() => save(q.id, o.id)}
                 />
                 <strong>{"ABCD"[j]}</strong>
                 {o.text}
@@ -161,11 +274,11 @@ export default function Exam({ id, course }: { id: string; course: string }) {
               onClick={() => pick(i - 1)}
             />
             <small role="status">
-              {pending
+              {status(q.id) === "pending"
                 ? "Saving…"
-                : failed
-                  ? "Save failed"
-                  : saved[q.id]
+                : status(q.id) === "failed"
+                  ? "Unsaved"
+                  : selected
                     ? "Answer saved"
                     : "Unanswered"}
             </small>
@@ -183,20 +296,16 @@ export default function Exam({ id, course }: { id: string; course: string }) {
               <button
                 key={x.id}
                 className={s.number}
-                data-saved={!!saved[x.id]}
+                data-saved={status(x.id) === "saved"}
                 aria-current={j === i ? "step" : undefined}
-                aria-label={
-                  "Question " +
-                  (j + 1) +
-                  (saved[x.id] ? " answered" : " unanswered")
-                }
+                aria-label={"Question " + (j + 1) + (" " + status(x.id))}
                 onClick={() => pick(j)}
               >
                 {j + 1}
               </button>
             ))}
           </nav>
-          <p>{left} unanswered</p>
+          <p>{left} without a saved answer</p>
           <B
             width="100%"
             variant="primary"
@@ -210,13 +319,18 @@ export default function Exam({ id, course }: { id: string; course: string }) {
         <Modal title="Submit quiz?" close={() => confirm(false)}>
           <section className={s.stack}>
             <p>
+              {failed.length > 0 &&
+                "Unsaved selections may be lost. Only answers received by the server count. "}{" "}
               {left} unanswered. Unanswered questions count as incorrect. You
               cannot retake this quiz.
             </p>
             <ErrorBox error={action.error} />
             <B
               variant="primary"
-              label="Submit answers"
+              isDisabled={pending}
+              label={
+                failed.length ? "Submit saved answers only" : "Submit answers"
+              }
               isLoading={action.busy}
               onClick={() =>
                 action.run(async () => {

@@ -318,8 +318,12 @@ export function CoursePage({ id, author }: { id: string; author: boolean }) {
                 data.append("file", file);
                 e.target.value = "";
                 action.run(async () => {
-                  notify("");
-                  await post(path + "/materials", data);
+                  notify("Extracting lesson text and checking file format…");
+                  try {
+                    await post(path + "/materials", data);
+                  } finally {
+                    notify("");
+                  }
                   await refetch();
                   notify("Lesson ready for review.");
                 });

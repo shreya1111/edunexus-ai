@@ -4,11 +4,11 @@ services:
     environment:
       POSTGRES_USER: nexus
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-devonly}
-      POSTGRES_DB: nexus
+      POSTGRES_DB: ${POSTGRES_DB:-nexus}
     volumes:
       - database:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U nexus -d nexus"]
+      test: ["CMD-SHELL", "pg_isready -U nexus -d $$POSTGRES_DB"]
       interval: 4s
       timeout: 4s
       retries: 20
@@ -36,10 +36,10 @@ services:
   app:
     build: .
     environment:
-      DATABASE_URL: postgresql+psycopg://nexus:${POSTGRES_PASSWORD:-devonly}@postgres:5432/nexus
+      DATABASE_URL: postgresql+psycopg://nexus:${POSTGRES_PASSWORD:-devonly}@postgres:5432/${POSTGRES_DB:-nexus}
       APP_ENV: ${APP_ENV:-development}
       PROVIDER: ${PROVIDER:-demo}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.6-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       UPLOAD_DIR: /private
       DOC_JOBS: /jobs

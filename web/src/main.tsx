@@ -218,6 +218,12 @@ function App() {
   const logout = useAction();
   useEffect(() => {
     function nav() {
+      if (
+        !window.dispatchEvent(new Event("attemptleave", { cancelable: true }))
+      ) {
+        history.replaceState(null, "", "#" + path);
+        return;
+      }
       set(location.hash.slice(1));
       window.scrollTo(0, 0);
     }
@@ -232,7 +238,7 @@ function App() {
       window.removeEventListener("online", online);
       window.removeEventListener("offline", online);
     };
-  }, []);
+  }, [path]);
   const user = profile.data;
   if (profile.isPending) return <Loading />;
   if (!user) return <Access />;
@@ -288,6 +294,12 @@ function App() {
               variant="ghost"
               onClick={() =>
                 logout.run(async () => {
+                  if (
+                    !window.dispatchEvent(
+                      new Event("attemptleave", { cancelable: true }),
+                    )
+                  )
+                    return;
                   await post("/auth/logout");
                   cache.clear();
                   location.replace(location.pathname);

@@ -10,6 +10,7 @@ RUN pip install --no-cache-dir uv==0.12.5 && mkdir /jobs /private && chown 10001
 COPY api/pyproject.toml api/uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 COPY api/ ./
+COPY fixtures/Sampling.docx /app/fixtures/Sampling.docx
 COPY --from=ui /web/dist /app/web/dist
 ENV PATH="/app/api/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 HOME=/tmp
 USER 10001

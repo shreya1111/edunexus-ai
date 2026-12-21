@@ -124,15 +124,12 @@ select {
   appearance: auto;
   color: var(--ink);
 }
-/* Keep a single focus border on the field, including Astryx's outer control. */
+/* Preserve the field dimensions as keyboard focus moves. */
 [data-pressable-container]:has(> input:focus, > textarea:focus),
 input[type="number"]:focus,
 select:focus {
-  border-color: var(--ink);
-}
-input[type="number"]:focus,
-select:focus {
-  outline: none;
+  outline: 0.125rem solid var(--blue);
+  outline-offset: 0.18rem;
 }
 input[type="radio"]:focus-visible {
   border-radius: 50%;

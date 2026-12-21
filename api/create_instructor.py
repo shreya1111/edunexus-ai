@@ -1,6 +1,7 @@
 """Provision an instructor from a trusted terminal."""
 
 from getpass import getpass
+
 from auth import Credentials, hasher, one
 from db import Session, User
 
