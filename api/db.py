@@ -98,6 +98,7 @@ class Login(Base):
 
 class Course(Base):
     __tablename__ = "courses"
+    deleted_at = Column(DateTime(timezone=True))
     id = key()
     owner = ref("users")
     title = required()
@@ -142,6 +143,7 @@ class Completion(Base):
 
 class Quiz(Base):
     __tablename__ = "quizzes"
+    deleted_at = Column(DateTime(timezone=True))
     id = key()
     course = ref("courses")
     title = required()

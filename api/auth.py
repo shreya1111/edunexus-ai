@@ -187,6 +187,8 @@ def student(u):
 def get(s, model, id, lock=False):
     val = s.get(model, id, with_for_update=lock)
     require(val)
+    if model in (db.Course, db.Quiz):
+        require(val.deleted_at is None)
     return val
 
 

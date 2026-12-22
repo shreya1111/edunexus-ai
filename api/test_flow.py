@@ -101,6 +101,90 @@ def test_uploads(setup):
     )
 
 
+def test_restored_sample_download_requires_matching_lesson(setup, tmp_path):
+    i, student, other = setup
+    cid = create(i)
+    for name in ("Routing.pdf", "NormalForms.doc"):
+        mid = upload(i, cid, name)
+        path = f"/api/materials/{mid}/content"
+        with db.Session() as session:
+            (tmp_path / session.get(db.Material, mid).storage).unlink()
+        assert i.get(path).content == (root / name).read_bytes()
+        assert student.get(path).status_code == other.get(path).status_code == 404
+        with db.Session.begin() as session:
+            auth.one(session, db.Chunk, material=mid).text = "Different content"
+        assert i.get(path).status_code == 410
+
+
+def test_trash_ownership_and_nested_restore(setup):
+    i, student, other = setup
+    cid, mid, qid, questions = prepare(i)
+    course, quiz = f"courses/{cid}", f"quizzes/{qid}"
+    assert student.get("/api/trash").status_code == 403
+    for path in (quiz, course):
+        url = "/api/" + path
+        assert student.delete(url).status_code == 403
+        assert other.delete(url).status_code == 404
+        assert i.delete(url, headers={"X-CSRF": "invalid"}).status_code == 403
+        assert i.delete(url).status_code == 200
+        assert i.delete(url).status_code == 404
+        assert other.get("/api/trash").json() == []
+        post(other, path + "/restore", code=404)
+        post(student, path + "/restore", code=403)
+        assert i.get("/api/trash").json()[0]["id"] == path.split("/")[1]
+    assert i.get("/api/courses").json() == []
+    assert i.get(f"/api/materials/{mid}/content").status_code == 404
+    post(i, quiz + "/restore", code=404)
+    post(i, course + "/restore")
+    assert i.get("/api/" + course).json()["tests"] == []
+    assert i.get("/api/" + quiz + "/studio").status_code == 404
+    assert i.get("/api/courses").json()[0]["quizzes"] == 0
+    post(i, quiz + "/restore")
+    assert i.get("/api/trash").json() == []
+    assert i.get("/api/" + quiz + "/studio").json()["questions"] == questions
+    assert (
+        i.get(f"/api/materials/{mid}/content").content
+        == (root / "Untrusted.docx").read_bytes()
+    )
+
+
+def test_trash_protects_active_attempts_and_restores_progress(setup):
+    i, student, _ = setup
+    cid, mid, qid, questions = prepare(i)
+    course, quiz = f"courses/{cid}", f"quizzes/{qid}"
+    for q in questions:
+        post(i, "questions/" + q["id"] + "/approve", {"revision": q["revision"]})
+    post(i, quiz + "/publish", {"revisions": [q["revision"] for q in questions]})
+    post(i, course + "/publish")
+    post(student, course + "/enrol")
+    assert student.put(f"/api/materials/{mid}/completion").status_code == 200
+    attempt = post(student, quiz + "/attempts")
+    for path in [quiz, course]:
+        assert i.delete("/api/" + path).status_code == 409
+    attempt_path = "attempts/" + attempt["id"]
+    result = post(student, attempt_path + "/submit")
+    for path in [quiz, course]:
+        assert i.delete("/api/" + path).status_code == 200
+        post(student, quiz + "/attempts", code=404)
+        assert student.get("/api/" + attempt_path).status_code == 404
+        assert i.get("/api/" + quiz + "/studio").status_code == 404
+        if path == course:
+            assert student.get("/api/me/courses").json() == []
+            assert not any(x["id"] == cid for x in student.get("/api/courses").json())
+            assert student.get(f"/api/materials/{mid}/passages").status_code == 404
+        else:
+            assert student.get("/api/me/courses").json()[0]["progress"] == {
+                "total": 1,
+                "done": 1,
+            }
+            assert student.get("/api/" + course).json()["tests"] == []
+        post(i, path + "/restore")
+        detail = student.get("/api/" + course).json()
+        assert detail["progress"] == {"total": 2, "done": 2}
+        assert detail["tests"][0]["score"] == result["score"]
+        assert post(student, quiz + "/attempts")["id"] == attempt["id"]
+
+
 def test_flow(setup, monkeypatch):
     i, s, o = setup
     id, m, q, items = prepare(i)

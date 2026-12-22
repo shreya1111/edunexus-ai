@@ -61,6 +61,12 @@ flowchart LR
 - **Assessment** uses server-side randomness for each question and choice permutation, UTC timestamps, row locks, unique attempts and per-question upserts. The attempt DTO exposes only opaque IDs, stems, options, the student's saved selections, clock data and submission status. The browser uses a monotonic countdown. The server rejects late writes. A sweep runs every three seconds and catches overdue attempts after restart. Reads and submission also enforce expiry. Submission is idempotent. Unanswered items score zero.
 - **Retakes and progress** allow one attempt per student per quiz, including after republication. Publish a new quiz for another attempt. Completion is completed lessons plus submitted quizzes divided by all lessons plus published quizzes. Each counts once regardless of grade. An empty course shows zero of zero and no percentage. Grades remain separate.
 
+## Deleting and restoring courses and quizzes
+
+Instructors can use the trash icon beside an item, **Delete course** on its management page, or **Delete quiz** in Review studio. Confirm **Move to Trash** to hide the item. Deletion is blocked during an active student attempt. In **My courses → Trash**, restore an item to its previous publication status. Restore the course first to see quizzes deleted separately. Saved questions, enrolments, progress and grades are retained.
+
+Trash does not replace a backup of the private upload volume. If the deployment loses the original file, the server can supply a bundled sample with the same filename and matching extracted passages. Other missing originals require a storage backup.
+
 ## AI workflow
 
 Set the following values in a private root `.env` for Compose. Host processes read environment variables directly. The instructor can check mode and configuration via GET /api/provider. The key stays on the server. This endpoint makes no network request and reports liveVerified as false even when a key is present. A real generation and review is the end-to-end check.

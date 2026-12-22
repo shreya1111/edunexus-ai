@@ -31,6 +31,7 @@ import {
   Modal,
 } from "./ui";
 import s from "./app.module.css";
+import { DeleteButton, TrashButton } from "./trash";
 const Reader = lazy(() => import("./reader"));
 function CourseForm({ course, close }: { course?: Course; close: () => void }) {
   const [title, name] = useState(course?.title || ""),
@@ -94,12 +95,15 @@ export function Library({ author, mine }: { author: boolean; mine: boolean }) {
           {author ? "My courses" : mine ? "My learning" : "Course catalogue"}
         </h1>
         {author ? (
-          <B
-            label="New course"
-            icon={<Plus size={18} />}
-            variant="primary"
-            onClick={() => edit(true)}
-          />
+          <section className={s.row}>
+            <TrashButton />
+            <B
+              label="New course"
+              icon={<Plus size={18} />}
+              variant="primary"
+              onClick={() => edit(true)}
+            />
+          </section>
         ) : (
           <B
             label={mine ? "Browse catalogue" : "My learning"}
@@ -197,6 +201,9 @@ export function Library({ author, mine }: { author: boolean; mine: boolean }) {
                 }
               />
             )}
+            {author && (
+              <DeleteButton compact kind="course" id={c.id} title={c.title} />
+            )}
           </article>
         ))
       )}
@@ -276,6 +283,13 @@ export function CoursePage({ id, author }: { id: string; author: boolean }) {
         <section className={s.row}>
           <Status ok={c.published} />
           <B label="Edit course" onClick={() => open("edit")} />
+          <DeleteButton
+            kind="course"
+            id={c.id}
+            title={c.title}
+            disabled={action.busy}
+            onDeleted={() => go("/")}
+          />
           {!c.published && (
             <B
               label="Publish course"
@@ -367,6 +381,17 @@ export function CoursePage({ id, author }: { id: string; author: boolean }) {
               </section>
               <Status ok={!!q.count} />
               <B label="Review" href={"#/course/" + id + "/studio/" + q.id} />
+              <DeleteButton
+                compact
+                kind="quiz"
+                id={q.id}
+                title={q.title}
+                disabled={action.busy}
+                onDeleted={() => {
+                  notify("Quiz moved to Trash.");
+                  refetch();
+                }}
+              />
             </article>
           ))}
           {c.published && (

@@ -15,3 +15,5 @@
 **/__pycache__/
 
 !fixtures/Sampling.docx
+!fixtures/Routing.pdf
+!fixtures/NormalForms.doc

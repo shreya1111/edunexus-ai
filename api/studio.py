@@ -165,7 +165,7 @@ def drafts(s, quiz):
 def owned(s, u, id, lock=True):
     instructor(u)
     quiz = get(s, Quiz, id, lock)
-    course(s, u, quiz.course)
+    course(s, u, quiz.course, lock=lock)
     return quiz
 
 
@@ -197,7 +197,7 @@ def save(s, quiz, item, q=None, status=None, feedback=""):
 @router.post("/courses/{id}/quizzes")
 def create_quiz(id: str, body: QuizInput, u: Actor, s: DB):
     instructor(u)
-    course(s, u, id)
+    course(s, u, id, lock=True)
     quiz = Quiz(course=id, **body.model_dump())
     s.add(quiz)
     s.commit()

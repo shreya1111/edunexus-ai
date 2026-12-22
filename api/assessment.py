@@ -104,7 +104,8 @@ def state(s, a):
 def start(id: str, u: Actor, s: DB) -> State:
     student(u)
     quiz = get(s, Quiz, id, True)
-    course(s, u, quiz.course)
+    # Serialize new attempts with deletion of either the quiz or its course.
+    course(s, u, quiz.course, lock=True)
     require(quiz.version)
     a = one(s, Attempt, quiz=id, student=u.id)
     if a:

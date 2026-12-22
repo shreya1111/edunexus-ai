@@ -16,12 +16,14 @@ import {
   type Studio,
   type Draft,
   api,
+  go,
   post,
   useData,
   useAction,
 } from "./data";
 import { B, Field, Area, Back, Loading, Status, ErrorBox, Modal } from "./ui";
 import s from "./app.module.css";
+import { DeleteButton } from "./trash";
 function Evidence({ q }: { q: Draft }) {
   const start = q.passage.indexOf(q.quote);
   return (
@@ -385,6 +387,13 @@ export default function StudioPage({
           </p>
         </section>
         <section className={s.row}>
+          <DeleteButton
+            kind="quiz"
+            id={id}
+            title={quiz.title}
+            disabled={busy}
+            onDeleted={() => go("/course/" + course)}
+          />
           {q && (
             <B
               label={more ? "Close settings" : "Add questions"}

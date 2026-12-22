@@ -15,6 +15,7 @@ import auth
 import courses
 import db
 import studio
+import trash
 
 
 async def worker():
@@ -74,7 +75,7 @@ def health():
     }
 
 
-for m in [auth, courses, studio, assessment]:
+for m in [auth, courses, studio, assessment, trash]:
     app.include_router(m.router)
 static = Path(os.getenv("STATIC_DIR", "../web/dist"))
 if static.exists():

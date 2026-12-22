@@ -11,6 +11,7 @@ from db import Attempt, Chunk, Completion, Course, Enrol, Material, Quiz, Snapsh
 from ingest import LIMIT, STORE, parse
 
 router = APIRouter(prefix="/api")
+EXAMPLES = Path(__file__).resolve().parent.parent / "fixtures"
 
 
 class Info(BaseModel):
@@ -65,7 +66,7 @@ def detail(s, u, c):
         for m in rows(s, Material, course=c.id)
     ]
     tests = []
-    for q in rows(s, Quiz, course=c.id):
+    for q in rows(s, Quiz, course=c.id, deleted_at=None):
         if not q.version and not author:
             continue
         a = one(s, Attempt, student=u.id, quiz=q.id)
@@ -108,7 +109,8 @@ def detail(s, u, c):
 def summaries(s, u, enrolled_only=False):
     author = u.role == "instructor"
     scope = select(Course.id).where(
-        Course.owner == u.id if author else Course.published
+        Course.deleted_at.is_(None),
+        Course.owner == u.id if author else Course.published,
     )
     if enrolled_only:
         scope = scope.join(Enrol, Enrol.course == Course.id).where(
@@ -137,7 +139,7 @@ def summaries(s, u, enrolled_only=False):
         )
         .join(scope, scope.c.id == Quiz.course)
         .outerjoin(Attempt, and_(Attempt.quiz == Quiz.id, Attempt.student == u.id))
-        .where(True if author else Quiz.version > 0)
+        .where(Quiz.deleted_at.is_(None), True if author else Quiz.version > 0)
         .group_by(Quiz.course)
         .subquery()
     )
@@ -264,9 +266,31 @@ def upload(id: str, file: UploadFile, s: DB, u: Actor):
 def download(id: str, s: DB, u: Actor):
     m = get(s, Material, id)
     course(s, u, m.course)
-    return FileResponse(
-        STORE / m.storage, filename=m.name, media_type="application/octet-stream"
-    )
+    path = STORE / m.storage
+    if not path.is_file():
+        # A redeploy can clear the web service's temporary disk. Only offer
+        # bundled examples when the complete saved lesson text matches.
+        example = EXAMPLES / m.name
+        unavailable = (
+            "The original upload is unavailable. The lesson text is still saved."
+        )
+        require(
+            example.parent == EXAMPLES and example.is_file(),
+            unavailable,
+            410,
+        )
+        saved = s.execute(
+            select(Chunk.location, Chunk.text)
+            .where(Chunk.material == id)
+            .order_by(Chunk.position)
+        )
+        require(
+            [list(row) for row in saved] == parse(example.read_bytes(), m.name),
+            unavailable,
+            410,
+        )
+        path = example
+    return FileResponse(path, filename=m.name, media_type="application/octet-stream")
 
 
 @router.get("/materials/{id}/passages")
