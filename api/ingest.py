@@ -47,11 +47,18 @@ def legacy(data):
             for k in path
         ):
             raise ValueError()
-        if (
-            int.from_bytes(f.openstream("WordDocument").read(12)[10:12], "little")
-            & 0x100
-        ):
+        flags = int.from_bytes(f.openstream("WordDocument").read(12)[10:12], "little")
+        if flags & 0x8100:
             raise ValueError()
+        if os.getenv("EDUNEXUS_CONTAINER") == "1" and not os.getenv("DOC_JOBS"):
+            from doc_binary import paragraphs
+
+            yield from paragraphs(f, flags)
+            return
+    yield from word(convert_legacy(data))
+
+
+def convert_legacy(data):
     spool = os.getenv("DOC_JOBS")
     if not spool:
         return subprocess.run(
@@ -101,7 +108,7 @@ def extract(data, kind):
     elif kind == ".docx" and data.startswith(b"PK\x03\x04"):
         parts = word(data)
     elif kind == ".doc" and data.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
-        parts = word(legacy(data))
+        parts = legacy(data)
     else:
         raise ValueError()
     result = []
@@ -147,6 +154,7 @@ def parse(data, name):
                     "APPDATA",
                     "LOCALAPPDATA",
                     "DOC_JOBS",
+                    "EDUNEXUS_CONTAINER",
                     "DOCKER_HOST",
                     "DOCKER_CONTEXT",
                     "LANG",

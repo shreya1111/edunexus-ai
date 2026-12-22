@@ -144,3 +144,25 @@ def test_busy_generation_stops_after_one_retry(gateway, monkeypatch):
         Gemini().generate(chunks, 1, "Easy", [])
     assert err.value.status_code == 503 and "generation" in err.value.detail
     assert gateway.generate_content.call_count == 2
+
+
+def test_budget_counts_lookup_generation_retry_and_reviews(gateway, monkeypatch):
+    monkeypatch.setattr("provider.time.sleep", lambda _: None)
+    batch = Demo().generate(chunks, 1, "Easy", [])
+    gateway.generate_content.side_effect = [
+        errors.APIError(503, {}),
+        SimpleNamespace(text=batch.model_dump_json()),
+        SimpleNamespace(text='{"supported":[0]}'),
+        SimpleNamespace(text='{"supported":[0]}'),
+    ]
+    charge = MagicMock()
+    engine = Gemini(before_request=charge)
+    assert engine.generate(chunks, 1, "Easy", []).questions
+    assert engine.verify(batch.questions[0])
+    assert charge.call_count == 5
+    charge.side_effect = HTTPException(429, "Limit reached")
+    with pytest.raises(HTTPException) as exc:
+        engine.generate(chunks, 1, "Easy", [])
+    assert exc.value.status_code == 429
+    assert gateway.get.call_count == 1
+    assert gateway.generate_content.call_count == 4

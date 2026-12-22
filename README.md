@@ -68,6 +68,7 @@ Set the following values in a private root `.env` for Compose. Host processes re
 | Variable | Local default | Meaning |
 |---|---|---|
 | APP_ENV | development | production enables Secure cookies and disables seeding and demo mode |
+| DEMO_LOGINS | unset | Set to 1 only for a shared non-production Gemini demo with seeded accounts |
 | PROVIDER | demo | demo or gemini |
 | GEMINI_API_KEY | empty | Server credential, required for live generation |
 | GEMINI_MODEL | gemini-3.5-flash-lite | Model checked with the authenticated models.get call before generation |
@@ -180,7 +181,13 @@ The root Dockerfile serves both the UI and the API. It runs Alembic before start
 
 1. Select a dedicated [Render Postgres database](https://render.com/docs/databases) in the same account and region as the web service. In the web service's Environment settings, save the complete Internal Database URL as the secret `DATABASE_URL`. Keep it out of the frontend, repository and logs.
 2. Set `APP_ENV=production`, `PROVIDER=gemini`, `GEMINI_MODEL` and the server secret `GEMINI_API_KEY`. Use the image's default start command. Redeploy and check that `/api/health` returns `{"ok":true,"demo":false}`. This checks startup and mode only. On a new database, run `python create_instructor.py` from the API directory in a trusted terminal connected to that database.
-3. Provide persistent storage writable by UID 10001 at `/private` before accepting uploads. A single web service does not include the isolated legacy DOC converter. For full DOC support use the Compose deployment below, which shares a private job spool with that worker.
+3. Provide persistent storage writable by UID 10001 at `/private` before accepting uploads you need to retain. Without persistent storage the original files disappear on redeploy. Extracted passages are stored in PostgreSQL. Without a shared converter spool the standalone container reads plain body text from Word 97–2003 DOC files in the resource-limited parser subprocess. Complex documents may require export to DOCX or PDF. Compose continues to use its separate network-disabled LibreOffice worker.
+
+### Shared Gemini demonstration on Render
+
+Use a separate demonstration database with synthetic lessons only. Set `APP_ENV=development`, `DEMO_LOGINS=1`, `PROVIDER=gemini`, a supported model and a server-only Gemini key. Seed both accounts with `python seed.py` after migrations if they are missing. Anyone can use these accounts and access their uploads. The service sets Secure cookies on Render. The health fields `demo` and `demoLogins` independently report offline generation and availability of the sign-in shortcuts.
+
+The shared instructor has a PostgreSQL-backed limit of 50 outbound Gemini requests per UTC day, across restarts. A normal batch costs three requests for model lookup, generation and verification. Retries and edit reviews also count. An exhausted limit blocks further calls. To retire shared access on Render, disable `DEMO_LOGINS` with the Gemini provider active. Production rejects shared accounts, including existing sessions. Never attach a real student database to this demo.
 
 ### Docker Compose
 

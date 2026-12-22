@@ -611,3 +611,93 @@ def test_host_database_default_and_invalid_secret(monkeypatch):
     with pytest.raises(RuntimeError) as err:
         db.database_url()
     assert "not-a-url-private" not in str(err.value)
+
+
+def test_live_demo_accounts(monkeypatch):
+    monkeypatch.setattr(auth, "MODE", "gemini")
+    monkeypatch.setenv("DEMO_LOGINS", "1")
+    c = TestClient(app)
+    assert c.get("/api/health").json() == {
+        "ok": True,
+        "demo": False,
+        "demoLogins": True,
+    }
+    c.headers["X-Requested-With"] = "EduNexus"
+    for email in auth.DEMO_EMAILS:
+        assert (
+            c.post(
+                "/api/auth/signup",
+                json={"email": email.upper(), "password": "testonly"},
+            ).status_code
+            == 409
+        )
+    monkeypatch.delenv("DEMO_LOGINS")
+    assert not auth.demo_logins()
+    monkeypatch.setenv("DEMO_LOGINS", "1")
+    monkeypatch.setattr(db, "PROD", True)
+    assert not auth.demo_logins()
+    with pytest.raises(HTTPException):
+        auth.allow_account(SimpleNamespace(email="instructor@demo.test"))
+
+
+def test_demo_quota_is_atomic(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from sqlalchemy import delete
+
+    day = db.now().replace(year=2096)
+    monkeypatch.setattr(db, "now", lambda: day)
+    monkeypatch.setattr(studio, "MODE", "gemini")
+    account = SimpleNamespace(email="instructor@demo.test")
+    assert studio.provider_for(account).before_request == studio.reserve_demo_request
+    assert (
+        studio.provider_for(SimpleNamespace(email="private@example.test"))
+        is studio.provider
+    )
+
+    def reserve(_):
+        try:
+            studio.reserve_demo_request()
+            return 200
+        except HTTPException as exc:
+            return exc.status_code
+
+    with db.Session.begin() as s:
+        s.execute(delete(db.DemoUsage).where(db.DemoUsage.day == day.date()))
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        outcomes = list(pool.map(reserve, range(55)))
+    assert outcomes.count(200) == 50
+    assert outcomes.count(429) == 5
+    with db.Session() as s:
+        assert s.get(db.DemoUsage, day.date()).requests == 50
+    day += timedelta(days=1)
+    with db.Session.begin() as s:
+        s.execute(delete(db.DemoUsage).where(db.DemoUsage.day == day.date()))
+    assert reserve(0) == 200
+
+
+@pytest.mark.parametrize("name", ["NormalForms.doc", "Sampling.doc"])
+def test_standalone_doc(name, monkeypatch):
+    import io
+
+    import olefile
+
+    from fixtures import lessons, lines
+    from ingest import parse
+
+    monkeypatch.setenv("EDUNEXUS_CONTAINER", "1")
+    monkeypatch.delenv("DOC_JOBS", raising=False)
+    raw = (root / name).read_bytes()
+    expected = lessons.get(name, lines)
+    assert parse(raw, name) == [
+        [f"Paragraph {i}", t] for i, t in enumerate(expected, 1)
+    ]
+    for field, value in [(10, bytes([0, 1])), (0x1A2, bytes([255]) * 4)]:
+        stream = io.BytesIO(raw)
+        with olefile.OleFileIO(stream, write_mode=True) as ole:
+            doc = bytearray(ole.openstream("WordDocument").read())
+            doc[field : field + len(value)] = value
+            ole.write_stream("WordDocument", bytes(doc))
+        with pytest.raises(HTTPException) as err:
+            parse(stream.getvalue(), name)
+        assert err.value.status_code == 422

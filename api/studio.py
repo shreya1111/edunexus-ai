@@ -6,7 +6,9 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 
+import db
 from auth import DB, MODE, Actor, course, get, instructor, limit, one, require, rows
 from context_selection import select_context
 from db import Chunk, Material, Option, Question, Quiz, Revision, Snapshot
@@ -27,6 +29,35 @@ from provider import (
 
 router = APIRouter(prefix="/api")
 provider: Provider = Demo() if MODE == "demo" else Gemini()
+DEMO_DAILY_LIMIT = 50
+
+
+def reserve_demo_request():
+    """Charge one outbound call in an independent, atomic transaction."""
+    usage = db.DemoUsage
+    day = db.now().date()
+    charge = (
+        insert(usage)
+        .values(day=day, requests=1)
+        .on_conflict_do_update(
+            index_elements=[usage.day],
+            set_={"requests": usage.requests + 1},
+            where=usage.requests < DEMO_DAILY_LIMIT,
+        )
+        .returning(usage.requests)
+    )
+    with db.Session.begin() as s:
+        if s.scalar(charge) is None:
+            raise HTTPException(
+                429,
+                f"The shared demo has used its {DEMO_DAILY_LIMIT} Gemini requests today. Try again after midnight UTC.",
+            )
+
+
+def provider_for(u) -> Provider:
+    if MODE == "gemini" and u.email == "instructor@demo.test":
+        return Gemini(before_request=reserve_demo_request)
+    return provider
 
 
 class QuizInput(Strict):
@@ -268,10 +299,11 @@ def generate(id: str, body: Generate, u: Actor, s: DB):
             if r.chunkId in sources and not sensitive(r.stem)
         ][:100]
     limit(("generation", u.id), 12 if MODE == "gemini" else 30)
+    backend = provider_for(u)
     s.commit()
     s.expire_all()
     try:
-        batch = provider.generate(dict(sources), body.count, body.difficulty, avoid)
+        batch = backend.generate(dict(sources), body.count, body.difficulty, avoid)
     except HTTPException as exc:
         if exc.status_code in (503, 504) and not exc.detail.startswith("Set "):
             exc.headers = {"Retry-After": "5"}
@@ -330,12 +362,13 @@ def edit(id: str, body: Edit, u: Actor, s: DB):
     passage = get(s, Chunk, r.chunk).text
     if MODE == "gemini":
         limit(("generation", u.id), 12)
+    backend = provider_for(u)
     s.commit()
     s.expire_all()
     status = MODE
     feedback = ""
     try:
-        if not valid(body, {body.chunkId: passage}) or not provider.verify(body):
+        if not valid(body, {body.chunkId: passage}) or not backend.verify(body):
             status = "failed"
             feedback = (
                 "Use the original Sampling choices and explanation. Try a supported stem from the example."

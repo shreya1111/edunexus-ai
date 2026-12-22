@@ -24,6 +24,21 @@ MODE = os.getenv("PROVIDER", "gemini" if db.PROD else "demo")
 if MODE not in ("gemini", "demo") or (db.PROD and MODE == "demo"):
     raise RuntimeError("Set PROVIDER=gemini in production")
 
+DEMO_EMAILS = {"instructor@demo.test", "student@demo.test"}
+
+
+def demo_logins():
+    return not db.PROD and (MODE == "demo" or os.getenv("DEMO_LOGINS") == "1")
+
+
+def allow_account(u):
+    # Shared credentials must not carry over into a production deployment.
+    if u.email in DEMO_EMAILS and (
+        db.PROD or (os.getenv("RENDER") == "true" and not demo_logins())
+    ):
+        raise HTTPException(403, "Demo accounts are disabled on this server.")
+    return u
+
 
 def require(ok, message="Not found", status=404):
     if not ok:
@@ -52,7 +67,7 @@ def current(request: Request, s: DB):
             403,
         )
     request.state.login = login
-    return s.get(User, login.user)
+    return allow_account(s.get(User, login.user))
 
 
 Actor = Annotated[User, Depends(current)]
@@ -75,6 +90,7 @@ def identity(u, login):
 
 
 def issue(s, u, response):
+    allow_account(u)
     token = secrets.token_urlsafe(32)
     login = Login(
         id=digest(token),
@@ -89,7 +105,7 @@ def issue(s, u, response):
         token,
         max_age=43200,
         httponly=True,
-        secure=db.PROD,
+        secure=db.PROD or os.getenv("RENDER") == "true",
         samesite="lax",
         path="/api",
     )
@@ -122,6 +138,7 @@ def limit(key, maximum):
 @router.post("/auth/signup")
 def signup(body: Credentials, s: DB, response: Response, request: Request) -> Profile:
     limit(("signup", request.client.host if request.client else "unknown"), 30)
+    require(body.email.lower() not in DEMO_EMAILS, "Email already registered.", 409)
     u = User(
         email=body.email.lower(), password=hasher.hash(body.password), role="student"
     )

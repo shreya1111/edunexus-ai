@@ -6,6 +6,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     Column,
+    Date,
     DateTime,
     ForeignKey,
     Integer,
@@ -71,6 +72,12 @@ def required(t=String):
 
 class Base(DeclarativeBase):
     pass
+
+
+class DemoUsage(Base):
+    __tablename__ = "demo_gemini_usage"
+    day = Column(Date, primary_key=True)
+    requests = required(Integer)
 
 
 class User(Base):

@@ -67,7 +67,11 @@ async def bad_input(req, err):
 def health():
     with db.engine.connect() as conn:
         conn.execute(text("select 1 from users limit 1"))
-    return {"ok": True, "demo": auth.MODE == "demo" and not db.PROD}
+    return {
+        "ok": True,
+        "demo": auth.MODE == "demo" and not db.PROD,
+        "demoLogins": auth.demo_logins(),
+    }
 
 
 for m in [auth, courses, studio, assessment]:

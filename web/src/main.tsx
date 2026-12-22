@@ -114,7 +114,7 @@ function Access() {
   const [signup, toggle] = useState(false),
     [email, setMail] = useState(""),
     [password, setPass] = useState("");
-  const health = useData<{ demo: boolean }>("/health");
+  const health = useData<{ demo: boolean; demoLogins: boolean }>("/health");
   const { run, busy, error } = useAction();
   function enter(role?: string) {
     run(async () => {
@@ -184,9 +184,13 @@ function Access() {
               {signup ? "Sign in" : "Create an account"}
             </button>
           </p>
-          {health.data?.demo && !signup && (
+          {health.data?.demoLogins && !signup && (
             <section className={s.quick}>
-              <p>Try a demo account</p>
+              <p>
+                {health.data.demo
+                  ? "Try a demo account"
+                  : "Shared demo accounts use live Gemini. Use sample files only."}
+              </p>
               <section className={s.pair}>
                 <B
                   size="lg"
@@ -283,7 +287,7 @@ function App() {
             </TabList>
           </nav>
           <section className={s.account}>
-            {user.provider === "demo" ? "Demo " : ""}
+            {user.email === user.role + "@demo.test" ? "Demo " : ""}
             {user.role}
             <B
               label="Sign out"
